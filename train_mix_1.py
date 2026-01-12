@@ -1,0 +1,449 @@
+# train_mix_1.py
+#
+# Trainer compatible with:
+#   - multi-dataset config: config["datasets"]
+#   - MixLoader output: (x, y, cond, meta)
+#   - unified cond schema in cond.py
+#   - Unisolver1D from unisolver1d_1.py (subspace decoupling + point-wise interface)
+#
+# Keeps fair comparison protocol:
+#   - use dataset-provided normalization stats
+#   - denormalize pred/y before computing nRMSE
+#
+# Required cond keys for the model:
+#   - eq_id (B,)
+#   - bc_type (B,)
+#   - domain (B, Dd)
+# Optional:
+#   - point (B, X, Dp) or (B, Np, ps*Dp) or (B, Np, cond_dim)
+#   - point_mask (B, Np) with True=valid
+#   - eq_embed (B, Deq)  (simulated LLM-like embedding)
+
+import argparse
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import torch
+from torch.optim import Adam
+from tqdm import tqdm
+
+from models.unisolver1d_1 import Unisolver1D
+from utils.losses import nrmse_loss
+from utils.logger import setup_logger
+from utils.read_configs import load_config, resolve_loader
+
+from utils.cond import ensure_cond_defaults, move_cond_to_device, validate_cond_dict
+
+from data.mix_loader_1 import MixLoader, DatasetStream  # must match your mix_loader.py
+
+
+def stats_to_tensor(stats: Dict[str, Any], device, dtype, dim: int):
+    m = torch.as_tensor(stats["mean"], device=device, dtype=dtype)
+    s = torch.as_tensor(stats["std"], device=device, dtype=dtype)
+
+    if m.ndim == 0:  # scalar
+        if dim == 1:
+            m = m.view(1, 1, 1)
+            s = s.view(1, 1, 1)
+        else:
+            m = m.view(1, 1, 1, 1)
+            s = s.view(1, 1, 1, 1)
+    else:  # (C,)
+        if dim == 1:
+            m = m.view(1, 1, -1)
+            s = s.view(1, 1, -1)
+        else:
+            m = m.view(1, 1, 1, -1)
+            s = s.view(1, 1, 1, -1)
+    return m, s
+
+
+def infer_C_from_stats(stats) -> int:
+    mean = stats.get("mean", 0.0)
+    if isinstance(mean, (list, tuple)):
+        return len(mean)
+    if hasattr(mean, "shape") and getattr(mean, "ndim", 0) > 0:
+        return int(len(mean))
+    return 1
+
+
+def _get_datasets_cfg(config: Dict[str, Any]) -> List[Dict[str, Any]]:
+    if "datasets" in config:
+        if not isinstance(config["datasets"], list) or len(config["datasets"]) == 0:
+            raise ValueError("config['datasets'] must be a non-empty list")
+        return config["datasets"]
+    if "dataset" in config:
+        return [config["dataset"]]
+    raise ValueError("Config must have either 'dataset' or 'datasets'")
+
+
+def build_streams_and_stats(
+    datasets_cfg: List[Dict[str, Any]],
+    training_cfg: Dict[str, Any],
+    logger,
+) -> Tuple[List[DatasetStream], List[DatasetStream], Dict[int, Dict[str, Any]], int, int]:
+    train_streams: List[DatasetStream] = []
+    test_streams: List[DatasetStream] = []
+    stats_map: Dict[int, Dict[str, Any]] = {}
+
+    dim_ref: Optional[int] = None
+    C_ref: Optional[int] = None
+
+    for dataset_id, dcfg in enumerate(datasets_cfg):
+        loader_fn = resolve_loader(dcfg["loader"])
+
+        # Pass through conditioning overrides if the loader supports them.
+        passthrough = {k: v for k, v in dcfg.items() if k in ("eq_id", "bc_type", "nu")}
+        train_loader, test_loader, stats = loader_fn(
+            dcfg["path"],
+            batch_size=training_cfg["batch_size"],
+            seed=training_cfg["seed"],
+            n_res=dcfg["n_res"],
+            timesteps=dcfg["timesteps"],
+            n_train_traj=dcfg["n_train_traj"],
+            n_test_traj=dcfg["n_test_traj"],
+            include_grid=dcfg.get("include_grid", True),
+            normalize=dcfg.get("normalize", True),
+            num_workers=training_cfg.get("num_workers", 0),
+            **passthrough,
+        )
+
+        name = dcfg.get("name", f"ds{dataset_id}")
+        weight = float(dcfg.get("weight", 1.0))
+
+        train_streams.append(DatasetStream(name=name, loader=train_loader, weight=weight, dataset_id=dataset_id))
+        test_streams.append(DatasetStream(name=name, loader=test_loader, weight=weight, dataset_id=dataset_id))
+        stats_map[dataset_id] = stats
+
+        dim_i = int(dcfg.get("dim", 1))
+        C_i = infer_C_from_stats(stats)
+
+        logger.info(f"[Dataset {dataset_id}] name={name} dim={dim_i} C={C_i} weight={weight}")
+        logger.info(f"[Dataset {dataset_id}] train_batches={len(train_loader)} test_batches={len(test_loader)}")
+        logger.info(f"[Dataset {dataset_id}] stats mean={stats['mean']} std={stats['std']}")
+
+        if dim_ref is None:
+            dim_ref = dim_i
+        elif dim_ref != dim_i:
+            raise ValueError(f"All datasets must share same dim for a single model. Got {dim_ref} vs {dim_i}")
+
+        if C_ref is None:
+            C_ref = C_i
+        elif C_ref != C_i:
+            raise ValueError(f"All datasets must share same physical channels C for a single model. Got {C_ref} vs {C_i}")
+
+    assert dim_ref is not None and C_ref is not None
+    return train_streams, test_streams, stats_map, dim_ref, C_ref
+
+
+def parse_batch(
+    batch: Any,
+    *,
+    device: torch.device,
+    default_meta: Dict[str, Any],
+    # cond defaults (for legacy datasets)
+    default_eq_id: int = 0,
+    default_bc_type: int = 0,
+    default_domain: float = 0.001,
+    validate_cond: bool = False,
+) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, Any], Dict[str, Any]]:
+    """
+    Normalize to (x, y, cond, meta) and ensure cond has required keys.
+    """
+    if not isinstance(batch, (tuple, list)):
+        raise TypeError(f"Batch must be tuple/list, got {type(batch)}")
+
+    if len(batch) == 2:
+        x, y = batch
+        cond = None
+        meta = dict(default_meta)
+    elif len(batch) == 3:
+        x, y, cond = batch
+        meta = dict(default_meta)
+    elif len(batch) == 4:
+        x, y, cond, meta = batch
+        meta = meta or {}
+        if "dataset_id" not in meta:
+            meta["dataset_id"] = default_meta.get("dataset_id", 0)
+        if "dataset_name" not in meta:
+            meta["dataset_name"] = default_meta.get("dataset_name", "dataset")
+    else:
+        raise ValueError(f"Unsupported batch length: {len(batch)}")
+
+    x = x.to(device)
+    y = y.to(device)
+
+    # Ensure cond exists and has required keys, then move tensors to device
+    cond = ensure_cond_defaults(
+        cond,
+        batch_size=x.shape[0],
+        device=device,
+        default_eq_id=default_eq_id,
+        default_bc_type=default_bc_type,
+        default_domain=default_domain,
+    )
+    cond = move_cond_to_device(cond, device)
+
+    if validate_cond:
+        validate_cond_dict(cond, batch_size=x.shape[0], schema=None, allow_missing_optional=True)
+
+    return x, y, cond, meta
+
+
+def denorm_if_needed(
+    pred: torch.Tensor,
+    y: torch.Tensor,
+    *,
+    stats_map: Dict[int, Dict[str, Any]],
+    dataset_id: int,
+    dim: int,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    stats = stats_map.get(dataset_id, None)
+    if stats is None:
+        return pred, y
+    m, s = stats_to_tensor(stats, pred.device, pred.dtype, dim)
+    return pred * s + m, y * s + m
+
+
+def run_epoch(
+    model,
+    loader,
+    *,
+    optimizer: Optional[torch.optim.Optimizer],
+    device: torch.device,
+    epoch: int,
+    stats_map: Dict[int, Dict[str, Any]],
+    dim: int,
+    default_meta: Dict[str, Any],
+    default_eq_id: int,
+    default_bc_type: int,
+    default_domain: float,
+    validate_cond: bool,
+):
+    is_train = optimizer is not None
+    model.train() if is_train else model.eval()
+
+    total = 0.0
+    it = tqdm(loader, desc=f"{'Train' if is_train else 'Test'} {epoch:03d}", leave=False)
+
+    for batch in it:
+        x, y, cond, meta = parse_batch(
+            batch,
+            device=device,
+            default_meta=default_meta,
+            default_eq_id=default_eq_id,
+            default_bc_type=default_bc_type,
+            default_domain=default_domain,
+            validate_cond=validate_cond,
+        )
+        dataset_id = int(meta.get("dataset_id", 0))
+
+        if is_train:
+            pred = model(x, cond=cond)
+            pred_den, y_den = denorm_if_needed(pred, y, stats_map=stats_map, dataset_id=dataset_id, dim=dim)
+            loss = nrmse_loss(pred_den, y_den)
+
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+        else:
+            with torch.no_grad():
+                pred = model(x, cond=cond)
+                pred_den, y_den = denorm_if_needed(pred, y, stats_map=stats_map, dataset_id=dataset_id, dim=dim)
+                loss = nrmse_loss(pred_den, y_den)
+
+        total += loss.item()
+        it.set_postfix(nRMSE=f"{loss.item():.6f}", ds=str(meta.get("dataset_name", "")))
+
+    return total / max(len(loader), 1)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", required=True)
+    args = parser.parse_args()
+
+    config = load_config(args.config)
+    training_cfg = config["training"]
+    model_cfg = config["model"]
+    logging_cfg = config["logging"]
+
+    seed = int(training_cfg.get("seed", 0))
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    # logger
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_dir = Path(logging_cfg.get("output_dir", "results"))
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"{logging_cfg['log_prefix']}_{ts}.log"
+    logger = setup_logger(log_path, logging_cfg.get("logger_name", "train-mix-1"))
+    logger.info(json.dumps(config, indent=2))
+
+    datasets_cfg = _get_datasets_cfg(config)
+    train_streams, test_streams, stats_map, dim, C = build_streams_and_stats(datasets_cfg, training_cfg, logger)
+
+    include_grid = bool(datasets_cfg[0].get("include_grid", True))
+    in_channels = C + (dim if include_grid else 0)
+    out_channels = C
+    logger.info(f"[Channels] dim={dim}, C={C}, include_grid={include_grid}, in={in_channels}, out={out_channels}")
+
+    # Model conditioning dims
+    domain_dim = int(model_cfg.get("domain_dim", 1))        # Burgers -> 1 (nu)
+    point_dim = int(model_cfg.get("point_dim", 0))          # Burgers -> 0
+    eq_embed_dim = int(model_cfg.get("eq_embed_dim", 0))    # simulated LLM -> 0 by default
+    dom_frac = float(model_cfg.get("dom_frac", 0.5))
+    validate_cond = bool(training_cfg.get("validate_cond", False))
+
+    model = Unisolver1D(
+        in_channels=in_channels,
+        out_channels=out_channels,
+        patch_size=model_cfg.get("patch_size", 16),
+        dim=model_cfg.get("dim", 128),
+        depth=model_cfg.get("depth", 4),
+        heads=model_cfg.get("heads", 8),
+        mlp_ratio=float(model_cfg.get("mlp_ratio", 4.0)),
+        dropout=float(model_cfg.get("dropout", 0.0)),
+        cond_dim=model_cfg.get("cond_dim", 128),
+        eq_vocab=model_cfg.get("eq_vocab", 16),
+        bc_vocab=model_cfg.get("bc_vocab", 16),
+        domain_dim=domain_dim,
+        point_dim=point_dim,
+        eq_embed_dim=eq_embed_dim,
+        dom_frac=dom_frac,
+        validate_cond=False,  # we validate in the trainer; keep model fast
+    ).to(device)
+
+    optimizer = Adam(
+        model.parameters(),
+        lr=float(training_cfg["lr"]),
+        weight_decay=float(training_cfg.get("weight_decay", 0.0)),
+    )
+
+    # Defaults used only if a legacy dataset forgets to provide cond keys.
+    # Prefer to set these per dataset in config, but this is a reasonable global fallback.
+    default_eq_id = int(datasets_cfg[0].get("eq_id", 0))
+    default_bc_type = int(datasets_cfg[0].get("bc_type", 0))
+    default_domain = float(datasets_cfg[0].get("nu", 0.001))  # for Burgers; for general PDE use a vector domain in dataset
+
+    # Choose loader(s)
+    if len(train_streams) == 1:
+        train_loader = train_streams[0].loader
+        test_loader = test_streams[0].loader
+        default_meta = {"dataset_id": 0, "dataset_name": train_streams[0].name}
+        logger.info("[Mix] Single dataset mode (no mixing).")
+        eval_all = False
+    else:
+        steps_per_epoch = int(training_cfg.get("steps_per_epoch", sum(len(s.loader) for s in train_streams)))
+        train_loader = MixLoader(train_streams, steps_per_epoch=steps_per_epoch, seed=seed)
+        eval_all = bool(training_cfg.get("eval_all_datasets", False))
+        default_meta = {"dataset_id": 0, "dataset_name": train_streams[0].name}
+        if eval_all:
+            test_loader = None
+            logger.info("[Mix] Multi-dataset mode (mix train). Will eval ALL datasets separately.")
+        else:
+            test_loader = test_streams[0].loader
+            logger.info("[Mix] Multi-dataset mode (mix train). Will eval ONLY dataset[0].")
+
+    # Sanity batch
+    first_batch = next(iter(train_loader))
+    x0, y0, c0, m0 = parse_batch(
+        first_batch,
+        device=device,
+        default_meta=default_meta,
+        default_eq_id=default_eq_id,
+        default_bc_type=default_bc_type,
+        default_domain=default_domain,
+        validate_cond=validate_cond,
+    )
+    logger.info(f"[Sanity] x={tuple(x0.shape)} y={tuple(y0.shape)} cond_keys={list(c0.keys())} meta={m0}")
+    logger.info(f"[Sanity] cond.eq_id[0]={int(c0['eq_id'][0])} bc_type[0]={int(c0['bc_type'][0])} domain_shape={tuple(c0['domain'].shape)}")
+
+    epochs = int(training_cfg["epochs"])
+    for ep in range(1, epochs + 1):
+        t0 = time.time()
+        train_loss = run_epoch(
+            model,
+            train_loader,
+            optimizer=optimizer,
+            device=device,
+            epoch=ep,
+            stats_map=stats_map,
+            dim=dim,
+            default_meta=default_meta,
+            default_eq_id=default_eq_id,
+            default_bc_type=default_bc_type,
+            default_domain=default_domain,
+            validate_cond=validate_cond,
+        )
+
+        if len(train_streams) == 1:
+            test_loss = run_epoch(
+                model,
+                test_loader,
+                optimizer=None,
+                device=device,
+                epoch=ep,
+                stats_map=stats_map,
+                dim=dim,
+                default_meta=default_meta,
+                default_eq_id=default_eq_id,
+                default_bc_type=default_bc_type,
+                default_domain=default_domain,
+                validate_cond=validate_cond,
+            )
+            logger.info(
+                f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test nRMSE={test_loss:.6f} | time={time.time()-t0:.1f}s"
+            )
+        else:
+            if not eval_all:
+                test_loss = run_epoch(
+                    model,
+                    test_loader,
+                    optimizer=None,
+                    device=device,
+                    epoch=ep,
+                    stats_map=stats_map,
+                    dim=dim,
+                    default_meta=default_meta,
+                    default_eq_id=default_eq_id,
+                    default_bc_type=default_bc_type,
+                    default_domain=default_domain,
+                    validate_cond=validate_cond,
+                )
+                logger.info(
+                    f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test(ds0) nRMSE={test_loss:.6f} | time={time.time()-t0:.1f}s"
+                )
+            else:
+                losses = []
+                for s in test_streams:
+                    meta = {"dataset_id": s.dataset_id, "dataset_name": s.name}
+                    l = run_epoch(
+                        model,
+                        s.loader,
+                        optimizer=None,
+                        device=device,
+                        epoch=ep,
+                        stats_map=stats_map,
+                        dim=dim,
+                        default_meta=meta,
+                        default_eq_id=default_eq_id,
+                        default_bc_type=default_bc_type,
+                        default_domain=default_domain,
+                        validate_cond=validate_cond,
+                    )
+                    losses.append((s.name, l))
+                msg = " | ".join([f"{n}:{v:.6f}" for n, v in losses])
+                logger.info(
+                    f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test {msg} | time={time.time()-t0:.1f}s"
+                )
+
+
+if __name__ == "__main__":
+    main()

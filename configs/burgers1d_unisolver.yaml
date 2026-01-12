@@ -1,0 +1,39 @@
+# burgers1d_unisolver.yaml
+experiment_name: burgers1d_unisolver
+dataset:
+  name: burgers
+  dim: 1
+  loader: data.burgers1d.load_Burgers1D
+  path: ../UPS/datasets/1D_Burgers_Sols_Nu0.001.hdf5
+  n_res: 128
+  timesteps: 41
+  n_train_traj: 4500
+  n_test_traj: 1000
+  include_grid: true
+  normalize: true
+  # Optional: used by train_unisolver.py to build constant PDE conditions
+  nu: 0.001
+  bc_type: periodic
+model:
+  # Unisolver1D hyperparams (keep capacity roughly comparable to FNO width=64, layers=4)
+  patch_size: 16
+  dim: 128
+  depth: 4
+  heads: 8
+  mlp_ratio: 4.0
+  dropout: 0.0
+  cond_dim: 128
+  eq_vocab: 8
+  bc_vocab: 8
+  use_nu: true
+training:
+  seed: 0
+  batch_size: 32
+  lr: 0.00005
+  weight_decay: 0.00001
+  epochs: 50
+  num_workers: 0
+logging:
+  output_dir: results
+  logger_name: train-burgers-unisolver
+  log_prefix: burgers1d_unisolver

@@ -1,0 +1,46 @@
+experiment_name: mix
+datasets:
+  - name: burgers_nu0.001
+    dim: 1
+    loader: data.burgers1d_unisolver.load_Burgers1D_Unisolver
+    path: ../UPS/datasets/1D_Burgers_Sols_Nu0.001.hdf5
+    n_res: 128
+    timesteps: 41
+    n_train_traj: 4500
+    n_test_traj: 1000
+    include_grid: true
+    normalize: true
+    weight: 1.0
+    # optional conditioning overrides:
+    eq_id: 0
+    bc_type: 0
+    nu: 0.001
+  
+
+model:
+  patch_size: 16
+  dim: 128
+  depth: 4
+  heads: 8
+  mlp_ratio: 4.0
+  dropout: 0.0
+  cond_dim: 128
+  eq_vocab: 16
+  bc_vocab: 16
+  use_nu: true
+
+training:
+  seed: 0
+  batch_size: 32
+  lr: 0.00005
+  weight_decay: 0.00001
+  epochs: 50
+  num_workers: 0
+  # mixing-related (won't matter with 1 dataset, but future-proof):
+  steps_per_epoch: 5000
+  eval_all_datasets: true
+
+logging:
+  output_dir: results
+  logger_name: train-mix
+  log_prefix: burgers1d_unisolver_single

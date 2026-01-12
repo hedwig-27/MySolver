@@ -1,0 +1,33 @@
+experiment_name: ns2d_fno
+
+dataset:
+  name: ns
+  dim: 2
+  loader: data.ns2d.load_NS2D
+  path: ../UPS/datasets/2D_CFD_Rand_M0.1_Eta0.1_Zeta0.1_periodic_128_Train.hdf5
+  n_res: 128
+  timesteps: 21
+  n_train_traj: 4500
+  n_test_traj: 1000
+  reduced_resolution_t: 1
+  include_grid: true
+  normalize: true
+
+model:
+  modes1: 12
+  modes2: 12
+  width: 64
+  n_layers: 4
+
+training:
+  seed: 0
+  batch_size: 4
+  lr: 0.00005
+  weight_decay: 0.00001
+  epochs: 50
+  num_workers: 2
+
+logging:
+  output_dir: results
+  logger_name: train-ns
+  log_prefix: ns2d_fno

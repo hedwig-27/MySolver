@@ -1,0 +1,32 @@
+experiment_name: sw2d_fno
+
+dataset:
+  name: sw
+  dim: 2
+  loader: data.sw2d.load_SW2D
+  path: ../UPS/datasets/2D_rdb_NA_NA.h5
+  n_res: 128
+  timesteps: 101
+  n_train_traj: 405
+  n_test_traj: 100
+  include_grid: true
+  normalize: true
+
+model:
+  modes1: 12
+  modes2: 12
+  width: 64
+  n_layers: 4
+
+training:
+  seed: 0
+  batch_size: 4      # 2D FNO 显存占用大
+  lr: 0.00005
+  weight_decay: 0.00001
+  epochs: 50
+  num_workers: 2
+
+logging:
+  output_dir: results
+  logger_name: train-sw
+  log_prefix: sw2d_fno

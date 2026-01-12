@@ -1,0 +1,92 @@
+2025-12-31 16:06:59,156 | INFO | {
+  "experiment_name": "ns2d_fno",
+  "dataset": {
+    "name": "ns",
+    "dim": 2,
+    "loader": "data.ns2d.load_NS2D",
+    "path": "../UPS/datasets/2D_CFD_Rand_M0.1_Eta0.1_Zeta0.1_periodic_128_Train.hdf5",
+    "n_res": 128,
+    "timesteps": 21,
+    "n_train_traj": 4500,
+    "n_test_traj": 1000,
+    "reduced_resolution_t": 1,
+    "include_grid": true,
+    "normalize": true
+  },
+  "model": {
+    "modes1": 12,
+    "modes2": 12,
+    "width": 64,
+    "n_layers": 4
+  },
+  "training": {
+    "seed": 0,
+    "batch_size": 4,
+    "lr": 5e-05,
+    "weight_decay": 1e-05,
+    "epochs": 50,
+    "num_workers": 2
+  },
+  "logging": {
+    "output_dir": "results",
+    "logger_name": "train-ns",
+    "log_prefix": "ns2d_fno"
+  }
+}
+2025-12-31 16:08:40,633 | INFO | Train batches=22500, Test batches=5000
+2025-12-31 16:08:40,633 | INFO | Stats mean=[1.9476056e-04 5.3950349e-05 4.9714622e+00 2.5157673e+01], std=[ 0.04219463  0.0421734   2.9357164  21.837233  ]
+2025-12-31 16:08:40,634 | INFO | [Dataset] inferred physical channels C = 4
+2025-12-31 16:08:40,634 | INFO | [Dataset] stats mean shape = (4,)
+2025-12-31 16:08:40,634 | INFO | [Dataset] stats std  shape = (4,)
+2025-12-31 16:08:40,873 | INFO | [Model] in_channels = 6, out_channels = 4, dim = 2
+2025-12-31 16:08:41,533 | INFO | [Sanity] batch x shape = (4, 128, 128, 6), y shape = (4, 128, 128, 4)
+2025-12-31 16:15:41,008 | INFO | [Epoch 001] train nRMSE=0.178908, test nRMSE=0.032358, time=419.5s
+2025-12-31 16:22:59,666 | INFO | [Epoch 002] train nRMSE=0.048864, test nRMSE=0.024556, time=438.7s
+2025-12-31 16:29:59,115 | INFO | [Epoch 003] train nRMSE=0.036487, test nRMSE=0.022600, time=419.4s
+2025-12-31 16:37:07,854 | INFO | [Epoch 004] train nRMSE=0.031819, test nRMSE=0.023644, time=428.7s
+2025-12-31 16:44:16,391 | INFO | [Epoch 005] train nRMSE=0.028886, test nRMSE=0.048195, time=428.5s
+2025-12-31 16:51:31,840 | INFO | [Epoch 006] train nRMSE=0.025399, test nRMSE=0.026157, time=435.4s
+2025-12-31 16:58:52,929 | INFO | [Epoch 007] train nRMSE=0.023201, test nRMSE=0.010456, time=441.1s
+2025-12-31 17:06:02,224 | INFO | [Epoch 008] train nRMSE=0.022848, test nRMSE=0.012204, time=429.3s
+2025-12-31 17:13:14,763 | INFO | [Epoch 009] train nRMSE=0.020637, test nRMSE=0.010708, time=432.5s
+2025-12-31 17:20:17,617 | INFO | [Epoch 010] train nRMSE=0.020964, test nRMSE=0.008868, time=422.9s
+2025-12-31 17:27:26,786 | INFO | [Epoch 011] train nRMSE=0.019288, test nRMSE=0.008787, time=429.2s
+2025-12-31 17:34:25,680 | INFO | [Epoch 012] train nRMSE=0.018142, test nRMSE=0.027307, time=418.9s
+2025-12-31 17:41:35,562 | INFO | [Epoch 013] train nRMSE=0.017677, test nRMSE=0.015895, time=429.9s
+2025-12-31 17:48:42,514 | INFO | [Epoch 014] train nRMSE=0.017581, test nRMSE=0.009476, time=427.0s
+2025-12-31 17:56:01,029 | INFO | [Epoch 015] train nRMSE=0.016637, test nRMSE=0.026182, time=438.5s
+2025-12-31 18:03:33,595 | INFO | [Epoch 016] train nRMSE=0.015569, test nRMSE=0.010012, time=452.6s
+2025-12-31 18:10:25,983 | INFO | [Epoch 017] train nRMSE=0.014861, test nRMSE=0.019208, time=412.4s
+2025-12-31 18:17:15,703 | INFO | [Epoch 018] train nRMSE=0.014780, test nRMSE=0.007228, time=409.7s
+2025-12-31 18:24:14,950 | INFO | [Epoch 019] train nRMSE=0.014436, test nRMSE=0.018612, time=419.2s
+2025-12-31 18:31:18,610 | INFO | [Epoch 020] train nRMSE=0.013734, test nRMSE=0.005075, time=423.7s
+2025-12-31 18:39:02,380 | INFO | [Epoch 021] train nRMSE=0.014091, test nRMSE=0.005966, time=463.8s
+2025-12-31 18:47:06,186 | INFO | [Epoch 022] train nRMSE=0.013287, test nRMSE=0.007139, time=483.8s
+2025-12-31 18:55:19,059 | INFO | [Epoch 023] train nRMSE=0.013120, test nRMSE=0.007145, time=492.9s
+2025-12-31 19:03:24,987 | INFO | [Epoch 024] train nRMSE=0.012505, test nRMSE=0.005232, time=485.9s
+2025-12-31 19:11:33,143 | INFO | [Epoch 025] train nRMSE=0.012312, test nRMSE=0.009065, time=488.2s
+2025-12-31 19:19:37,740 | INFO | [Epoch 026] train nRMSE=0.011873, test nRMSE=0.029135, time=484.6s
+2025-12-31 19:26:10,505 | INFO | [Epoch 027] train nRMSE=0.011925, test nRMSE=0.010720, time=392.8s
+2025-12-31 19:32:34,217 | INFO | [Epoch 028] train nRMSE=0.011054, test nRMSE=0.012100, time=383.7s
+2025-12-31 19:39:02,554 | INFO | [Epoch 029] train nRMSE=0.011723, test nRMSE=0.005146, time=388.3s
+2025-12-31 19:45:26,168 | INFO | [Epoch 030] train nRMSE=0.011101, test nRMSE=0.004640, time=383.6s
+2025-12-31 19:51:43,482 | INFO | [Epoch 031] train nRMSE=0.011254, test nRMSE=0.006684, time=377.3s
+2025-12-31 19:58:03,043 | INFO | [Epoch 032] train nRMSE=0.010630, test nRMSE=0.017242, time=379.6s
+2025-12-31 20:04:17,625 | INFO | [Epoch 033] train nRMSE=0.010763, test nRMSE=0.006732, time=374.6s
+2025-12-31 20:10:27,551 | INFO | [Epoch 034] train nRMSE=0.010372, test nRMSE=0.006227, time=369.9s
+2025-12-31 20:16:41,018 | INFO | [Epoch 035] train nRMSE=0.010422, test nRMSE=0.008772, time=373.5s
+2025-12-31 20:22:54,639 | INFO | [Epoch 036] train nRMSE=0.010158, test nRMSE=0.013083, time=373.6s
+2025-12-31 20:29:17,074 | INFO | [Epoch 037] train nRMSE=0.009998, test nRMSE=0.005488, time=382.4s
+2025-12-31 20:35:32,995 | INFO | [Epoch 038] train nRMSE=0.009939, test nRMSE=0.011308, time=375.9s
+2025-12-31 20:41:44,760 | INFO | [Epoch 039] train nRMSE=0.009701, test nRMSE=0.004986, time=371.8s
+2025-12-31 20:52:43,426 | INFO | [Epoch 040] train nRMSE=0.009869, test nRMSE=0.007574, time=658.7s
+2025-12-31 21:00:26,472 | INFO | [Epoch 041] train nRMSE=0.009834, test nRMSE=0.008906, time=463.0s
+2025-12-31 21:06:38,256 | INFO | [Epoch 042] train nRMSE=0.009538, test nRMSE=0.015571, time=371.8s
+2025-12-31 21:12:50,881 | INFO | [Epoch 043] train nRMSE=0.009482, test nRMSE=0.006343, time=372.6s
+2025-12-31 21:19:02,498 | INFO | [Epoch 044] train nRMSE=0.009162, test nRMSE=0.005070, time=371.6s
+2025-12-31 21:25:06,763 | INFO | [Epoch 045] train nRMSE=0.009372, test nRMSE=0.003859, time=364.3s
+2025-12-31 21:31:19,201 | INFO | [Epoch 046] train nRMSE=0.009111, test nRMSE=0.007196, time=372.4s
+2025-12-31 21:37:34,054 | INFO | [Epoch 047] train nRMSE=0.009096, test nRMSE=0.005314, time=374.9s
+2025-12-31 21:43:53,337 | INFO | [Epoch 048] train nRMSE=0.009260, test nRMSE=0.008298, time=379.3s
+2025-12-31 21:50:07,878 | INFO | [Epoch 049] train nRMSE=0.009121, test nRMSE=0.003981, time=374.5s
+2025-12-31 21:56:15,547 | INFO | [Epoch 050] train nRMSE=0.009211, test nRMSE=0.005395, time=367.7s

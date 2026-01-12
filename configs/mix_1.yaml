@@ -1,0 +1,54 @@
+experiment_name: mix_unisolver
+
+datasets:
+  - name: burgers_nu0.001
+    dim: 1
+    loader: data.burgers1d_unisolver_1.load_Burgers1D_Unisolver
+    path: ../UPS/datasets/1D_Burgers_Sols_Nu0.001.hdf5
+    n_res: 128
+    timesteps: 41
+    n_train_traj: 4500
+    n_test_traj: 1000
+    include_grid: true
+    normalize: true
+    weight: 1.0
+
+    # optional conditioning overrides (recommended for reproducibility)
+    eq_id: 0
+    bc_type: 0
+    nu: 0.001
+
+model:
+  patch_size: 16
+  dim: 128
+  depth: 4
+  heads: 8
+  mlp_ratio: 4.0
+  dropout: 0.0
+
+  # conditioning
+  cond_dim: 128
+  eq_vocab: 16
+  bc_vocab: 16
+  domain_dim: 1     # Burgers: [nu]
+  point_dim: 0      # Burgers has no point-wise components
+  eq_embed_dim: 0   # simulate LLM later if needed
+  dom_frac: 0.5     # subspace decoupling split
+
+training:
+  seed: 0
+  batch_size: 32
+  lr: 0.00005
+  weight_decay: 0.00001
+  epochs: 50
+  num_workers: 0
+
+  # mixing-related (harmless for 1 dataset, future-proof)
+  steps_per_epoch: 5000
+  eval_all_datasets: true
+  validate_cond: false
+
+logging:
+  output_dir: results
+  logger_name: train-mix-1
+  log_prefix: mix_unisolver
