@@ -1,29 +1,10 @@
-# burgers1d_unisolver.py
-#
-# Burgers 1D dataset loader (Unisolver-ready) using unified conditioning schema from cond.py.
-#
-# Output per sample:
-#   x:   (X, Cin)  where Cin = 1 (+1 if include_grid)
-#   y:   (X, 1)
-#   cond (dict):
-#     - eq_id:   LongTensor ()
-#     - bc_type: LongTensor ()
-#     - domain:  FloatTensor (Dd,)  (here Dd=1 -> [nu])
-#
-# Collated by DataLoader into:
-#   - eq_id:   (B,)
-#   - bc_type: (B,)
-#   - domain:  (B, 1)
-#
-# Notes:
-#   - We do NOT add point-wise components because this dataset doesn't provide forcing/geometry/bc-value fields.
-#   - We do NOT use LLM embedding; later you can simulate it inside the model from (eq_id, domain).
+# burgers1d_unisolver_v1.py
+# v1：Burgers1D 数据加载器（统一 cond schema），输出 (x, y, cond)。
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Sequence
 
 import h5py
 import numpy as np
@@ -31,30 +12,16 @@ import torch
 from torch.utils.data import Dataset, DataLoader
 
 from utils.cond import EqID, BCType
-
-
-def _infer_nu_from_path(hdf5_path: str) -> Optional[float]:
-    """
-    Try to infer viscosity nu from filename patterns, e.g.:
-      1D_Burgers_Sols_Nu0.001.hdf5
-      ..._nu0.01...
-    Returns None if not found.
-    """
-    name = hdf5_path.replace("\\", "/").split("/")[-1]
-    m = re.search(r"(?:Nu|nu)([0-9]*\.?[0-9]+(?:e-?\d+)?)", name)
-    if m:
-        try:
-            return float(m.group(1))
-        except ValueError:
-            return None
-    return None
+from utils.cond_registry import build_point_field, get_rule_for_dataset, infer_domain_value
 
 
 @dataclass(frozen=True)
 class BurgersCondSpec:
-    eq_id: int = int(EqID.BURGERS_1D)
-    bc_type: int = int(BCType.PERIODIC)
-    nu: float = 0.001
+    eq_id: int
+    bc_type: int
+    domain: Sequence[float]
+    point_source: str
+    point_dim: int
 
 
 class Burgers1DUnisolver(Dataset):
@@ -81,7 +48,15 @@ class Burgers1DUnisolver(Dataset):
         include_grid: bool = True,
         normalize: bool = True,
         stats: Optional[Dict[str, float]] = None,
+        dataset_name: Optional[str] = None,
+        cond_registry_path: Optional[str] = None,
         cond_spec: Optional[BurgersCondSpec] = None,
+        # overrides
+        eq_id: Optional[int] = None,
+        bc_type: Optional[int] = None,
+        domain: Optional[float] = None,
+        point_source: Optional[str] = None,
+        point_dim: Optional[int] = None,
     ):
         super().__init__()
         assert split in ("train", "test")
@@ -130,10 +105,33 @@ class Burgers1DUnisolver(Dataset):
 
         # conditioning spec
         if cond_spec is None:
-            nu_guess = _infer_nu_from_path(hdf5_path)
-            nu_val = float(nu_guess) if nu_guess is not None else 0.001
-            cond_spec = BurgersCondSpec(nu=nu_val)
+            name = dataset_name or "burgers"
+            rule = get_rule_for_dataset(
+                dataset_name=name,
+                path=hdf5_path,
+                loader="data.burgers1d_unisolver_v1.load_Burgers1D_Unisolver",
+                registry_path=cond_registry_path or "configs/pde_conditions.yaml",
+                eq_id_enum=EqID,
+                bc_enum=BCType,
+            )
+            domain_val = [float(domain)] if domain is not None else list(infer_domain_value(rule, path=hdf5_path))
+            cond_spec = BurgersCondSpec(
+                eq_id=int(eq_id) if eq_id is not None else int(rule.eq_id),
+                bc_type=int(bc_type) if bc_type is not None else int(rule.bc_type),
+                domain=domain_val,
+                point_source=point_source or rule.point_source,
+                point_dim=int(point_dim) if point_dim is not None else int(rule.point_dim),
+            )
         self.cond_spec = cond_spec
+
+        point, point_mask = build_point_field(
+            source=self.cond_spec.point_source,
+            xcoord=self.xcoord,
+            domain=self.cond_spec.domain,
+            point_dim=self.cond_spec.point_dim,
+        )
+        self.point = point
+        self.point_mask = point_mask
 
     def __len__(self):
         return self.length
@@ -147,12 +145,17 @@ class Burgers1DUnisolver(Dataset):
         """
         eq_id = torch.tensor(self.cond_spec.eq_id, dtype=torch.long)
         bc_type = torch.tensor(self.cond_spec.bc_type, dtype=torch.long)
-        nu = torch.tensor(self.cond_spec.nu, dtype=torch.float32)
+        domain = torch.tensor(self.cond_spec.domain, dtype=torch.float32).view(-1)
 
-        # domain-wise continuous parameters (Dd=1)
-        domain = nu.view(1)  # (1,)
-
-        return {"eq_id": eq_id, "bc_type": bc_type, "domain": domain}
+        cond = {
+            "eq_id": eq_id,
+            "bc_type": bc_type,
+            "domain": domain,
+            "point": self.point.clone() if self.point is not None else None,
+            "point_mask": self.point_mask.clone() if self.point_mask is not None else None,
+            "eq_embed": None,
+        }
+        return cond
 
     def __getitem__(self, idx: int):
         traj_id = idx // self.pairs_per_traj
@@ -187,25 +190,24 @@ def load_Burgers1D_Unisolver(
     include_grid: bool = True,
     normalize: bool = True,
     num_workers: int = 0,
+    dataset_name: Optional[str] = None,
+    cond_registry_path: Optional[str] = None,
     # conditioning overrides
-    eq_id: int = int(EqID.BURGERS_1D),
-    bc_type: int = int(BCType.PERIODIC),
+    eq_id: Optional[int] = None,
+    bc_type: Optional[int] = None,
     nu: Optional[float] = None,
+    domain: Optional[float] = None,
+    point_source: Optional[str] = None,
+    point_dim: Optional[int] = None,
 ):
+    if domain is None and nu is not None:
+        domain = float(nu)
     """
     Returns:
       train_loader, test_loader, stats
 
     The returned loaders yield (x, y, cond), with cond keys required by cond.py schema.
     """
-    if nu is None:
-        nu_guess = _infer_nu_from_path(hdf5_path)
-        nu_val = float(nu_guess) if nu_guess is not None else 0.001
-    else:
-        nu_val = float(nu)
-
-    cond_spec = BurgersCondSpec(eq_id=int(eq_id), bc_type=int(bc_type), nu=float(nu_val))
-
     train_ds = Burgers1DUnisolver(
         hdf5_path=hdf5_path,
         split="train",
@@ -217,7 +219,14 @@ def load_Burgers1D_Unisolver(
         include_grid=include_grid,
         normalize=normalize,
         stats=None,
-        cond_spec=cond_spec,
+        dataset_name=dataset_name,
+        cond_registry_path=cond_registry_path,
+        cond_spec=None,
+        eq_id=eq_id,
+        bc_type=bc_type,
+        domain=domain,
+        point_source=point_source,
+        point_dim=point_dim,
     )
     test_ds = Burgers1DUnisolver(
         hdf5_path=hdf5_path,
@@ -230,7 +239,14 @@ def load_Burgers1D_Unisolver(
         include_grid=include_grid,
         normalize=normalize,
         stats=train_ds.stats,
-        cond_spec=cond_spec,
+        dataset_name=dataset_name,
+        cond_registry_path=cond_registry_path,
+        cond_spec=None,
+        eq_id=eq_id,
+        bc_type=bc_type,
+        domain=domain,
+        point_source=point_source,
+        point_dim=point_dim,
     )
 
     train_loader = DataLoader(

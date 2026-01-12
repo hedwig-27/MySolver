@@ -1,29 +1,5 @@
-# mix_loader.py
-#
-# Enhanced MixLoader for Unisolver-style multi-dataset training.
-#
-# Goals:
-#   1) Mix multiple PyTorch DataLoaders by (normalized) weights.
-#   2) ALWAYS output a unified 4-tuple:
-#        (x, y, cond, meta)
-#      where:
-#        - x, y are tensors
-#        - cond is a dict OR None (trainer will ensure defaults)
-#        - meta is a dict that at least contains:
-#            meta["dataset_id"], meta["dataset_name"]
-#   3) Robust to underlying loaders yielding:
-#        (x, y)
-#        (x, y, cond)
-#        (x, y, cond, meta)
-#   4) Deterministic sampling if seed is provided.
-#
-# Optional (future-proofing for point-wise conditions):
-#   - DatasetStream can carry an optional collate_fn; you can pass it when you build the
-#     DataLoader for that stream (PyTorch DataLoader already applies collate_fn), so MixLoader
-#     does not need to re-collate. We keep the field here for clarity/metadata.
-#
-# This file is designed to be compatible with your train_mix.py / train_mix_1.py usage:
-#   from mix_loader import MixLoader, DatasetStream
+# data/mix_loader_v1.py
+# v1：多数据集混合采样器，兼容 cond schema，输出 (x, y, cond, meta)。
 
 from __future__ import annotations
 

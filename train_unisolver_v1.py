@@ -1,23 +1,5 @@
-# train_mix_1.py
-#
-# Trainer compatible with:
-#   - multi-dataset config: config["datasets"]
-#   - MixLoader output: (x, y, cond, meta)
-#   - unified cond schema in cond.py
-#   - Unisolver1D from unisolver1d_1.py (subspace decoupling + point-wise interface)
-#
-# Keeps fair comparison protocol:
-#   - use dataset-provided normalization stats
-#   - denormalize pred/y before computing nRMSE
-#
-# Required cond keys for the model:
-#   - eq_id (B,)
-#   - bc_type (B,)
-#   - domain (B, Dd)
-# Optional:
-#   - point (B, X, Dp) or (B, Np, ps*Dp) or (B, Np, cond_dim)
-#   - point_mask (B, Np) with True=valid
-#   - eq_embed (B, Deq)  (simulated LLM-like embedding)
+# train_unisolver_v1.py
+# v1：统一 cond schema 的 Unisolver 训练脚本（支持 domain/point/eq_embed 等条件通路）。
 
 import argparse
 import json
@@ -30,14 +12,14 @@ import torch
 from torch.optim import Adam
 from tqdm import tqdm
 
-from models.unisolver1d_1 import Unisolver1D
+from models.unisolver1d_v1 import Unisolver1D
 from utils.losses import nrmse_loss
 from utils.logger import setup_logger
 from utils.read_configs import load_config, resolve_loader
 
 from utils.cond import ensure_cond_defaults, move_cond_to_device, validate_cond_dict
 
-from data.mix_loader_1 import MixLoader, DatasetStream  # must match your mix_loader.py
+from data.mix_loader_v1 import MixLoader, DatasetStream
 
 
 def stats_to_tensor(stats: Dict[str, Any], device, dtype, dim: int):
@@ -84,6 +66,7 @@ def build_streams_and_stats(
     datasets_cfg: List[Dict[str, Any]],
     training_cfg: Dict[str, Any],
     logger,
+    registry_path: str,
 ) -> Tuple[List[DatasetStream], List[DatasetStream], Dict[int, Dict[str, Any]], int, int]:
     train_streams: List[DatasetStream] = []
     test_streams: List[DatasetStream] = []
@@ -96,7 +79,12 @@ def build_streams_and_stats(
         loader_fn = resolve_loader(dcfg["loader"])
 
         # Pass through conditioning overrides if the loader supports them.
-        passthrough = {k: v for k, v in dcfg.items() if k in ("eq_id", "bc_type", "nu")}
+        passthrough = {
+            k: v
+            for k, v in dcfg.items()
+            if k in ("eq_id", "bc_type", "nu", "beta", "domain", "point_source", "point_dim")
+        }
+        name = dcfg.get("name", f"ds{dataset_id}")
         train_loader, test_loader, stats = loader_fn(
             dcfg["path"],
             batch_size=training_cfg["batch_size"],
@@ -108,10 +96,10 @@ def build_streams_and_stats(
             include_grid=dcfg.get("include_grid", True),
             normalize=dcfg.get("normalize", True),
             num_workers=training_cfg.get("num_workers", 0),
+            dataset_name=name,
+            cond_registry_path=registry_path,
             **passthrough,
         )
-
-        name = dcfg.get("name", f"ds{dataset_id}")
         weight = float(dcfg.get("weight", 1.0))
 
         train_streams.append(DatasetStream(name=name, loader=train_loader, weight=weight, dataset_id=dataset_id))
@@ -144,11 +132,13 @@ def parse_batch(
     *,
     device: torch.device,
     default_meta: Dict[str, Any],
+    point_dim: int,
     # cond defaults (for legacy datasets)
     default_eq_id: int = 0,
     default_bc_type: int = 0,
     default_domain: float = 0.001,
     validate_cond: bool = False,
+    strict_cond: bool = True,
 ) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, Any], Dict[str, Any]]:
     """
     Normalize to (x, y, cond, meta) and ensure cond has required keys.
@@ -176,15 +166,40 @@ def parse_batch(
     x = x.to(device)
     y = y.to(device)
 
-    # Ensure cond exists and has required keys, then move tensors to device
-    cond = ensure_cond_defaults(
-        cond,
-        batch_size=x.shape[0],
-        device=device,
-        default_eq_id=default_eq_id,
-        default_bc_type=default_bc_type,
-        default_domain=default_domain,
-    )
+    if cond is None:
+        if strict_cond:
+            raise ValueError("cond is missing; use Unisolver loaders with full conditions.")
+        cond = ensure_cond_defaults(
+            cond,
+            batch_size=x.shape[0],
+            device=device,
+            default_eq_id=default_eq_id,
+            default_bc_type=default_bc_type,
+            default_domain=default_domain,
+        )
+
+    if not isinstance(cond, dict):
+        raise TypeError(f"cond must be dict, got {type(cond)}")
+
+    for k in ("eq_id", "bc_type", "domain"):
+        if k not in cond:
+            raise KeyError(f"cond missing required key '{k}'")
+
+    if point_dim > 0 and (cond.get("point") is None):
+        if strict_cond:
+            raise ValueError("cond['point'] is required when point_dim > 0")
+        cond["point"] = None
+
+    if "point_mask" not in cond and point_dim > 0:
+        if cond.get("point") is not None:
+            B, X, _ = x.shape
+            cond["point_mask"] = torch.ones((B, X), device=device, dtype=torch.bool)
+        else:
+            cond["point_mask"] = None
+
+    if "eq_embed" not in cond:
+        cond["eq_embed"] = None
+
     cond = move_cond_to_device(cond, device)
 
     if validate_cond:
@@ -218,10 +233,12 @@ def run_epoch(
     stats_map: Dict[int, Dict[str, Any]],
     dim: int,
     default_meta: Dict[str, Any],
+    point_dim: int,
     default_eq_id: int,
     default_bc_type: int,
     default_domain: float,
     validate_cond: bool,
+    strict_cond: bool,
 ):
     is_train = optimizer is not None
     model.train() if is_train else model.eval()
@@ -234,10 +251,12 @@ def run_epoch(
             batch,
             device=device,
             default_meta=default_meta,
+            point_dim=point_dim,
             default_eq_id=default_eq_id,
             default_bc_type=default_bc_type,
             default_domain=default_domain,
             validate_cond=validate_cond,
+            strict_cond=strict_cond,
         )
         dataset_id = int(meta.get("dataset_id", 0))
 
@@ -283,11 +302,15 @@ def main():
     log_dir = Path(logging_cfg.get("output_dir", "results"))
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"{logging_cfg['log_prefix']}_{ts}.log"
-    logger = setup_logger(log_path, logging_cfg.get("logger_name", "train-mix-1"))
+    logger = setup_logger(log_path, logging_cfg.get("logger_name", "train-unisolver-v1"))
     logger.info(json.dumps(config, indent=2))
 
     datasets_cfg = _get_datasets_cfg(config)
-    train_streams, test_streams, stats_map, dim, C = build_streams_and_stats(datasets_cfg, training_cfg, logger)
+    registry_path = config.get("conditioning", {}).get("registry_path", "configs/pde_conditions.yaml")
+    logger.info(f"[CondRegistry] path={registry_path}")
+    train_streams, test_streams, stats_map, dim, C = build_streams_and_stats(
+        datasets_cfg, training_cfg, logger, registry_path
+    )
 
     include_grid = bool(datasets_cfg[0].get("include_grid", True))
     in_channels = C + (dim if include_grid else 0)
@@ -296,10 +319,12 @@ def main():
 
     # Model conditioning dims
     domain_dim = int(model_cfg.get("domain_dim", 1))        # Burgers -> 1 (nu)
-    point_dim = int(model_cfg.get("point_dim", 0))          # Burgers -> 0
+    point_dim = int(model_cfg.get("point_dim", 0))
     eq_embed_dim = int(model_cfg.get("eq_embed_dim", 0))    # simulated LLM -> 0 by default
     dom_frac = float(model_cfg.get("dom_frac", 0.5))
+    decouple_cond = bool(model_cfg.get("decouple_cond", True))
     validate_cond = bool(training_cfg.get("validate_cond", False))
+    strict_cond = bool(training_cfg.get("strict_cond", True))
 
     model = Unisolver1D(
         in_channels=in_channels,
@@ -317,6 +342,7 @@ def main():
         point_dim=point_dim,
         eq_embed_dim=eq_embed_dim,
         dom_frac=dom_frac,
+        decouple_cond=decouple_cond,
         validate_cond=False,  # we validate in the trainer; keep model fast
     ).to(device)
 
@@ -330,7 +356,7 @@ def main():
     # Prefer to set these per dataset in config, but this is a reasonable global fallback.
     default_eq_id = int(datasets_cfg[0].get("eq_id", 0))
     default_bc_type = int(datasets_cfg[0].get("bc_type", 0))
-    default_domain = float(datasets_cfg[0].get("nu", 0.001))  # for Burgers; for general PDE use a vector domain in dataset
+    default_domain = datasets_cfg[0].get("domain", datasets_cfg[0].get("nu", 0.001))
 
     # Choose loader(s)
     if len(train_streams) == 1:
@@ -357,10 +383,12 @@ def main():
         first_batch,
         device=device,
         default_meta=default_meta,
+        point_dim=point_dim,
         default_eq_id=default_eq_id,
         default_bc_type=default_bc_type,
         default_domain=default_domain,
         validate_cond=validate_cond,
+        strict_cond=strict_cond,
     )
     logger.info(f"[Sanity] x={tuple(x0.shape)} y={tuple(y0.shape)} cond_keys={list(c0.keys())} meta={m0}")
     logger.info(f"[Sanity] cond.eq_id[0]={int(c0['eq_id'][0])} bc_type[0]={int(c0['bc_type'][0])} domain_shape={tuple(c0['domain'].shape)}")
@@ -377,10 +405,12 @@ def main():
             stats_map=stats_map,
             dim=dim,
             default_meta=default_meta,
+            point_dim=point_dim,
             default_eq_id=default_eq_id,
             default_bc_type=default_bc_type,
             default_domain=default_domain,
             validate_cond=validate_cond,
+            strict_cond=strict_cond,
         )
 
         if len(train_streams) == 1:
@@ -393,10 +423,12 @@ def main():
                 stats_map=stats_map,
                 dim=dim,
                 default_meta=default_meta,
+                point_dim=point_dim,
                 default_eq_id=default_eq_id,
                 default_bc_type=default_bc_type,
                 default_domain=default_domain,
                 validate_cond=validate_cond,
+                strict_cond=strict_cond,
             )
             logger.info(
                 f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test nRMSE={test_loss:.6f} | time={time.time()-t0:.1f}s"
@@ -412,10 +444,12 @@ def main():
                     stats_map=stats_map,
                     dim=dim,
                     default_meta=default_meta,
+                    point_dim=point_dim,
                     default_eq_id=default_eq_id,
                     default_bc_type=default_bc_type,
                     default_domain=default_domain,
                     validate_cond=validate_cond,
+                    strict_cond=strict_cond,
                 )
                 logger.info(
                     f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test(ds0) nRMSE={test_loss:.6f} | time={time.time()-t0:.1f}s"
@@ -433,10 +467,12 @@ def main():
                         stats_map=stats_map,
                         dim=dim,
                         default_meta=meta,
+                        point_dim=point_dim,
                         default_eq_id=default_eq_id,
                         default_bc_type=default_bc_type,
                         default_domain=default_domain,
                         validate_cond=validate_cond,
+                        strict_cond=strict_cond,
                     )
                     losses.append((s.name, l))
                 msg = " | ".join([f"{n}:{v:.6f}" for n, v in losses])

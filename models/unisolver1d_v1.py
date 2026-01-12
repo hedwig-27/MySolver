@@ -1,24 +1,5 @@
-# unisolver1d_1.py
-#
-# Unisolver1D (next-step) with:
-#   - Unified cond schema (cond.py): requires eq_id, bc_type, domain; optional point/point_mask/eq_embed
-#   - Subspace decoupling (domain-wise vs point-wise) by splitting hidden channels
-#   - Deep condition consolidation:
-#       * domain conditions: eq_id embedding + bc_type embedding + domain MLP (+ optional eq_embed MLP)
-#       * point conditions: patchified point-wise fields (+ optional additional point sources later)
-#       * consolidated by summation in a shared cond_dim
-#   - Point-wise components patchify embedding:
-#       * If cond["point"] is provided as grid-aligned (B, X, Dp), we patchify to tokens (B, Np, Dp*ps)
-#       * If already token-aligned (B, Np, Dp*ps) user can pass it too; we infer by shape
-#   - Boundary value function support:
-#       * The dataset can encode boundary value function into cond["point"] channels (e.g., nonzero at boundary points)
-#       * The model treats it as a point-wise component without special-casing.
-#
-# Notes:
-#   - We do NOT implement real LLM embeddings. Instead, if cond has "eq_embed" (B, Deq),
-#     we project it and treat it like an LLM embedding pathway. This lets you simulate it with
-#     a small network elsewhere.
-#   - This model remains compatible with your training scripts: model(x, cond=cond_dict) -> (B, X, out_channels)
+# models/unisolver1d_v1.py
+# v1 Unisolver1D：统一 cond schema，支持 domain/point/eq_embed 条件与子空间解耦。
 
 from __future__ import annotations
 
@@ -318,6 +299,82 @@ class AdaLNGatedDecoupledBlock(nn.Module):
         return x
 
 
+class AdaLNGatedBlockCombined(nn.Module):
+    """
+    Transformer block without subspace decoupling.
+    Global and point conditions are merged to modulate the full hidden state.
+    """
+    def __init__(
+        self,
+        *,
+        dim: int,
+        heads: int,
+        mlp_ratio: float,
+        dropout: float,
+        cond_dim: int,
+    ):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(dim)
+        self.norm2 = nn.LayerNorm(dim)
+
+        self.attn = MultiheadSelfAttention(dim, heads, dropout)
+        self.ff = FeedForward(dim, int(dim * mlp_ratio), dropout)
+
+        self.mod = nn.Sequential(
+            nn.SiLU(),
+            nn.Linear(cond_dim, 6 * dim),
+        )
+
+        nn.init.zeros_(self.mod[-1].weight)
+        nn.init.zeros_(self.mod[-1].bias)
+
+    def _apply_mod(
+        self,
+        x: torch.Tensor,                 # (B, N, D)
+        global_cond: torch.Tensor,        # (B, cond_dim)
+        point_cond: Optional[torch.Tensor] = None,  # (B, N, cond_dim) or None
+        which: str = "msa",
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        B, N, _ = x.shape
+
+        g = global_cond[:, None, :].expand(B, N, -1)
+        if point_cond is None:
+            cond = g
+        else:
+            cond = g + point_cond
+
+        params = self.mod(cond)
+        chunks = torch.chunk(params, 6, dim=-1)
+        if which == "msa":
+            shift, scale, gate = chunks[0], chunks[1], chunks[2]
+        elif which == "mlp":
+            shift, scale, gate = chunks[3], chunks[4], chunks[5]
+        else:
+            raise ValueError("which must be 'msa' or 'mlp'")
+
+        x_mod = _modulate(x, shift, scale)
+        gate = torch.sigmoid(gate)
+        return x_mod, gate
+
+    def forward(
+        self,
+        x: torch.Tensor,                             # (B, N, D)
+        *,
+        global_cond: torch.Tensor,                    # (B, cond_dim)
+        point_cond: Optional[torch.Tensor] = None,    # (B, N, cond_dim)
+        key_padding_mask: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        n1 = self.norm1(x)
+        n1_mod, gate_msa = self._apply_mod(n1, global_cond, point_cond, which="msa")
+        x = x + gate_msa * self.attn(n1_mod, key_padding_mask=key_padding_mask)
+
+        n2 = self.norm2(x)
+        n2_mod, gate_mlp = self._apply_mod(n2, global_cond, point_cond, which="mlp")
+        x = x + gate_mlp * self.ff(n2_mod)
+
+        return x
+
+
 class Unisolver1D(nn.Module):
     """
     Unisolver-like PDE-conditional Transformer for 1D next-step prediction.
@@ -349,6 +406,7 @@ class Unisolver1D(nn.Module):
         point_dim: int = 0,          # if you plan point-wise fields, set >0
         eq_embed_dim: int = 0,       # simulated "LLM embedding" dim (optional)
         dom_frac: float = 0.5,
+        decouple_cond: bool = True,
         validate_cond: bool = False,
     ):
         super().__init__()
@@ -382,18 +440,47 @@ class Unisolver1D(nn.Module):
                 dropout=dropout,
             )
 
-        # Transformer blocks with subspace decoupling
-        self.blocks = nn.ModuleList([
-            AdaLNGatedDecoupledBlock(
-                dim=dim,
-                heads=heads,
-                mlp_ratio=mlp_ratio,
-                dropout=dropout,
-                cond_dim=cond_dim,
-                dom_frac=dom_frac,
+        self.decouple_cond = bool(decouple_cond)
+
+        # Optional fake "LLM" embedding builder
+        self.eq_embed_dim = int(eq_embed_dim)
+        if self.eq_embed_dim > 0:
+            self.eq_embed_eq = nn.Embedding(eq_vocab, self.eq_embed_dim)
+            self.eq_embed_bc = nn.Embedding(bc_vocab, self.eq_embed_dim)
+            self.eq_embed_domain = nn.Sequential(
+                nn.Linear(domain_dim, self.eq_embed_dim),
+                nn.SiLU(),
+                nn.Linear(self.eq_embed_dim, self.eq_embed_dim),
             )
-            for _ in range(depth)
-        ])
+        else:
+            self.eq_embed_eq = None
+            self.eq_embed_bc = None
+            self.eq_embed_domain = None
+
+        # Transformer blocks
+        if self.decouple_cond:
+            self.blocks = nn.ModuleList([
+                AdaLNGatedDecoupledBlock(
+                    dim=dim,
+                    heads=heads,
+                    mlp_ratio=mlp_ratio,
+                    dropout=dropout,
+                    cond_dim=cond_dim,
+                    dom_frac=dom_frac,
+                )
+                for _ in range(depth)
+            ])
+        else:
+            self.blocks = nn.ModuleList([
+                AdaLNGatedBlockCombined(
+                    dim=dim,
+                    heads=heads,
+                    mlp_ratio=mlp_ratio,
+                    dropout=dropout,
+                    cond_dim=cond_dim,
+                )
+                for _ in range(depth)
+            ])
 
         # Output head
         self.out_proj = nn.Sequential(
@@ -412,6 +499,32 @@ class Unisolver1D(nn.Module):
             return x, 0
         pad = ps - r
         return F.pad(x, (0, 0, 0, pad)), pad
+
+    @staticmethod
+    def _patchify_point_mask(point_mask: torch.Tensor, pad_x: int, ps: int) -> torch.Tensor:
+        """
+        Convert grid-aligned mask (B, X) to token mask (B, Np).
+        True indicates valid tokens.
+        """
+        if point_mask.ndim != 2:
+            raise ValueError("point_mask must be 2D")
+        if pad_x > 0:
+            point_mask = F.pad(point_mask, (0, pad_x), value=False)
+        B, Xp = point_mask.shape
+        if Xp % ps != 0:
+            raise ValueError("point_mask length must be divisible by patch_size after padding")
+        pm = point_mask.view(B, Xp // ps, ps)
+        return pm.any(dim=-1)
+
+    def _build_eq_embed(self, cond: Dict[str, Any]) -> torch.Tensor:
+        eq_id = cond["eq_id"]
+        bc_type = cond["bc_type"]
+        domain = cond["domain"]
+        return (
+            self.eq_embed_eq(eq_id)
+            + self.eq_embed_bc(bc_type)
+            + self.eq_embed_domain(domain)
+        )
 
     def forward(self, x: torch.Tensor, cond: Optional[Dict[str, Any]] = None) -> torch.Tensor:
         """
@@ -438,6 +551,11 @@ class Unisolver1D(nn.Module):
         tokens = x_pad.reshape(B, Np, ps * Cin)
         h = self.patch_proj(tokens)  # (B, Np, D)
 
+        # Build fake eq_embed if requested and missing
+        if self.eq_embed_dim > 0:
+            if ("eq_embed" not in cond) or (cond["eq_embed"] is None):
+                cond["eq_embed"] = self._build_eq_embed(cond)
+
         # Consolidate global condition (B, cond_dim)
         global_cond = self.cond_global(cond)
 
@@ -455,14 +573,17 @@ class Unisolver1D(nn.Module):
 
             # Optional point_mask to support padding (token-level)
             if ("point_mask" in cond) and (cond["point_mask"] is not None):
-                # PyTorch MHA expects True for positions to ignore. Our point_mask convention in cond.py is True=valid.
-                # Convert valid->False, invalid->True
+                # PyTorch MHA expects True for positions to ignore. Our point_mask convention is True=valid.
                 pm = cond["point_mask"]
                 if pm.dtype != torch.bool:
                     pm = pm.bool()
-                if pm.shape != (B, Np):
-                    raise ValueError(f"point_mask must be (B, Np) after patchify alignment, got {pm.shape}")
-                key_padding_mask = ~pm  # True means ignore
+                if pm.shape == (B, Np):
+                    token_mask = pm
+                elif pm.shape == (B, X):
+                    token_mask = self._patchify_point_mask(pm, pad_x=pad_x, ps=ps)
+                else:
+                    raise ValueError(f"point_mask must be (B, Np) or (B, X), got {pm.shape}")
+                key_padding_mask = ~token_mask  # True means ignore
         else:
             # No point-wise condition: keep point_cond None -> treated as zeros in block
             point_cond = None
