@@ -100,9 +100,11 @@ class PDECond:
     eq_id: torch.Tensor
     bc_type: torch.Tensor
     domain: torch.Tensor
+    domain_mask: Optional[torch.Tensor] = None
     point: TensorOrNone = None
     point_mask: Optional[torch.Tensor] = None
     eq_embed: TensorOrNone = None
+    query_coords: TensorOrNone = None
     meta: Optional[Dict[str, Any]] = None
 
     def as_dict(self) -> Dict[str, Any]:
@@ -111,12 +113,16 @@ class PDECond:
             "bc_type": self.bc_type,
             "domain": self.domain,
         }
+        if self.domain_mask is not None:
+            d["domain_mask"] = self.domain_mask
         if self.point is not None:
             d["point"] = self.point
         if self.point_mask is not None:
             d["point_mask"] = self.point_mask
         if self.eq_embed is not None:
             d["eq_embed"] = self.eq_embed
+        if self.query_coords is not None:
+            d["query_coords"] = self.query_coords
         if self.meta is not None:
             d["meta"] = self.meta
         return d
@@ -174,6 +180,7 @@ def build_cond_from_constants(
     point: TensorOrNone = None,
     point_mask: Optional[torch.Tensor] = None,
     eq_embed: TensorOrNone = None,
+    domain_mask: Optional[torch.Tensor] = None,
     device: Optional[torch.device] = None,
 ) -> PDECond:
     """
@@ -196,6 +203,8 @@ def build_cond_from_constants(
         bc_t = torch.full((batch_size,), int(bc_type), device=device, dtype=torch.long)
 
     dom_t = make_domain(batch_size, domain, device=device, dtype=torch.float32)
+    if domain_mask is None:
+        domain_mask = torch.ones_like(dom_t)
 
     # Optional tensors moved to device
     if point is not None and device is not None:
@@ -204,8 +213,19 @@ def build_cond_from_constants(
         point_mask = point_mask.to(device)
     if eq_embed is not None and device is not None:
         eq_embed = eq_embed.to(device)
+    if domain_mask is not None and device is not None:
+        domain_mask = domain_mask.to(device)
 
-    return PDECond(eq_id=eq_t, bc_type=bc_t, domain=dom_t, point=point, point_mask=point_mask, eq_embed=eq_embed, meta=None)
+    return PDECond(
+        eq_id=eq_t,
+        bc_type=bc_t,
+        domain=dom_t,
+        domain_mask=domain_mask,
+        point=point,
+        point_mask=point_mask,
+        eq_embed=eq_embed,
+        meta=None,
+    )
 
 
 def validate_cond_dict(
@@ -227,6 +247,8 @@ def validate_cond_dict(
       - "point": (B, N, Dp)
       - "point_mask": (B, N)
       - "eq_embed": (B, Deq)
+      - "domain_mask": (B, Dd)
+      - "query_coords": (B, Nq, Cq)
     """
     for k in ("eq_id", "bc_type", "domain"):
         if k not in cond:
@@ -251,6 +273,11 @@ def validate_cond_dict(
 
     if batch_size is not None and B != batch_size:
         raise ValueError(f"Expected batch_size={batch_size}, got {B}")
+
+    if "domain_mask" in cond and cond["domain_mask"] is not None:
+        dm = cond["domain_mask"]
+        if not torch.is_tensor(dm) or dm.ndim != 2 or dm.shape[0] != B or dm.shape[1] != domain.shape[1]:
+            raise ValueError("cond['domain_mask'] must be Tensor (B, Dd) aligned with domain")
 
     if schema is not None:
         Dd = domain.shape[1]
@@ -278,6 +305,11 @@ def validate_cond_dict(
                     raise ValueError("cond['point_mask'] must be BoolTensor (B, N) aligned with point")
         elif not allow_missing_optional and schema.point_dim > 0:
             raise KeyError("schema requires point but cond has none")
+
+    if "query_coords" in cond and cond["query_coords"] is not None:
+        qc = cond["query_coords"]
+        if not torch.is_tensor(qc) or qc.ndim != 3 or qc.shape[0] != B:
+            raise ValueError("cond['query_coords'] must be Tensor (B, Nq, Cq)")
 
 
 def move_cond_to_device(cond: Dict[str, Any], device: torch.device) -> Dict[str, Any]:
@@ -325,6 +357,8 @@ def ensure_cond_defaults(
         cond["bc_type"] = torch.full((batch_size,), int(default_bc_type), device=device, dtype=torch.long)
     if "domain" not in cond:
         cond["domain"] = make_domain(batch_size, default_domain, device=device, dtype=torch.float32)
+    if "domain_mask" not in cond:
+        cond["domain_mask"] = torch.ones_like(cond["domain"])
 
     return move_cond_to_device(cond, device)
 

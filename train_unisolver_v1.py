@@ -17,7 +17,7 @@ from utils.losses import nrmse_loss
 from utils.logger import setup_logger
 from utils.read_configs import load_config, resolve_loader
 
-from utils.cond import ensure_cond_defaults, move_cond_to_device, validate_cond_dict
+from cond import ensure_cond_defaults, move_cond_to_device, validate_cond_dict
 
 from data.mix_loader_v1 import MixLoader, DatasetStream
 
@@ -52,6 +52,86 @@ def infer_C_from_stats(stats) -> int:
     return 1
 
 
+def expand_cond_batch(cond: Dict[str, Any], batch_size: int) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, v in cond.items():
+        if not torch.is_tensor(v):
+            out[k] = v
+            continue
+        if v.ndim == 0:
+            out[k] = v.view(1).repeat(batch_size)
+        elif v.ndim == 1:
+            if k in ("eq_id", "bc_type"):
+                out[k] = v.view(1).repeat(batch_size)
+            else:
+                out[k] = v.view(1, -1).repeat(batch_size, 1)
+        elif v.ndim == 2:
+            out[k] = v.unsqueeze(0).repeat(batch_size, 1, 1)
+        elif v.ndim == 3:
+            out[k] = v.unsqueeze(0).repeat(batch_size, 1, 1, 1)
+        else:
+            out[k] = v
+    return out
+
+
+def rollout_eval_dataset(
+    model,
+    dataset,
+    *,
+    steps: int,
+    num_trajs: int,
+    device: torch.device,
+) -> Optional[float]:
+    if getattr(model, "decode_mode", "grid") != "grid":
+        return None
+    if not hasattr(dataset, "get_trajectory"):
+        return None
+
+    total = 0.0
+    count = 0
+    max_trajs = min(num_trajs, getattr(dataset, "N", num_trajs))
+    for traj_id in range(max_trajs):
+        u = dataset.get_trajectory(traj_id)
+        if u.ndim == 3:
+            u = u[..., 0]
+        T, X = u.shape
+        roll_steps = min(steps, T - 1)
+        if roll_steps <= 0:
+            continue
+
+        cur = torch.from_numpy(u[0]).float().unsqueeze(0).unsqueeze(-1).to(device)
+        if getattr(dataset, "include_grid", False):
+            grid = torch.from_numpy(dataset.xcoord).float().unsqueeze(0).unsqueeze(-1).to(device)
+            cur_in = torch.cat([cur, grid], dim=-1)
+        else:
+            cur_in = cur
+
+        cond = dataset._build_cond()
+        cond = expand_cond_batch(cond, batch_size=1)
+        cond = move_cond_to_device(cond, device)
+
+        preds = []
+        for _ in range(roll_steps):
+            with torch.no_grad():
+                pred = model(cur_in, cond=cond)
+            preds.append(pred.squeeze(0))
+            cur = pred
+            if getattr(dataset, "include_grid", False):
+                cur_in = torch.cat([cur, grid], dim=-1)
+            else:
+                cur_in = cur
+
+        pred_seq = torch.stack(preds, dim=0)  # (T', X, 1)
+        true_seq = torch.from_numpy(u[1 : roll_steps + 1]).float().unsqueeze(-1).to(device)
+        loss = nrmse_loss(pred_seq, true_seq).item()
+        total += loss
+        count += 1
+
+    if count == 0:
+        return None
+    return total / count
+
+
 def _get_datasets_cfg(config: Dict[str, Any]) -> List[Dict[str, Any]]:
     if "datasets" in config:
         if not isinstance(config["datasets"], list) or len(config["datasets"]) == 0:
@@ -67,6 +147,7 @@ def build_streams_and_stats(
     training_cfg: Dict[str, Any],
     logger,
     registry_path: str,
+    eq_embed_path: Optional[str],
 ) -> Tuple[List[DatasetStream], List[DatasetStream], Dict[int, Dict[str, Any]], int, int]:
     train_streams: List[DatasetStream] = []
     test_streams: List[DatasetStream] = []
@@ -82,7 +163,20 @@ def build_streams_and_stats(
         passthrough = {
             k: v
             for k, v in dcfg.items()
-            if k in ("eq_id", "bc_type", "nu", "beta", "domain", "point_source", "point_dim")
+            if k
+            in (
+                "eq_id",
+                "bc_type",
+                "nu",
+                "beta",
+                "domain",
+                "point_source",
+                "point_dim",
+                "task",
+                "num_query",
+                "coord_norm",
+                "t_range",
+            )
         }
         name = dcfg.get("name", f"ds{dataset_id}")
         train_loader, test_loader, stats = loader_fn(
@@ -98,6 +192,7 @@ def build_streams_and_stats(
             num_workers=training_cfg.get("num_workers", 0),
             dataset_name=name,
             cond_registry_path=registry_path,
+            eq_embed_path=eq_embed_path,
             **passthrough,
         )
         weight = float(dcfg.get("weight", 1.0))
@@ -133,6 +228,7 @@ def parse_batch(
     device: torch.device,
     default_meta: Dict[str, Any],
     point_dim: int,
+    decode_mode: str = "grid",
     # cond defaults (for legacy datasets)
     default_eq_id: int = 0,
     default_bc_type: int = 0,
@@ -197,8 +293,17 @@ def parse_batch(
         else:
             cond["point_mask"] = None
 
+    if "domain_mask" not in cond:
+        cond["domain_mask"] = torch.ones_like(cond["domain"])
+
     if "eq_embed" not in cond:
         cond["eq_embed"] = None
+
+    if decode_mode == "inr":
+        if "query_coords" not in cond or cond["query_coords"] is None:
+            if strict_cond:
+                raise ValueError("cond['query_coords'] is required for decode_mode='inr'")
+            cond["query_coords"] = None
 
     cond = move_cond_to_device(cond, device)
 
@@ -234,6 +339,7 @@ def run_epoch(
     dim: int,
     default_meta: Dict[str, Any],
     point_dim: int,
+    decode_mode: str,
     default_eq_id: int,
     default_bc_type: int,
     default_domain: float,
@@ -252,6 +358,7 @@ def run_epoch(
             device=device,
             default_meta=default_meta,
             point_dim=point_dim,
+            decode_mode=decode_mode,
             default_eq_id=default_eq_id,
             default_bc_type=default_bc_type,
             default_domain=default_domain,
@@ -306,10 +413,12 @@ def main():
     logger.info(json.dumps(config, indent=2))
 
     datasets_cfg = _get_datasets_cfg(config)
-    registry_path = config.get("conditioning", {}).get("registry_path", "configs/pde_conditions.yaml")
+    registry_path = config.get("conditioning", {}).get("registry_path", "cond/pde_conditions.yaml")
+    eq_embed_path = config.get("conditioning", {}).get("eq_embed_path")
     logger.info(f"[CondRegistry] path={registry_path}")
+    logger.info(f"[CondRegistry] eq_embed_path={eq_embed_path}")
     train_streams, test_streams, stats_map, dim, C = build_streams_and_stats(
-        datasets_cfg, training_cfg, logger, registry_path
+        datasets_cfg, training_cfg, logger, registry_path, eq_embed_path
     )
 
     include_grid = bool(datasets_cfg[0].get("include_grid", True))
@@ -323,6 +432,13 @@ def main():
     eq_embed_dim = int(model_cfg.get("eq_embed_dim", 0))    # simulated LLM -> 0 by default
     dom_frac = float(model_cfg.get("dom_frac", 0.5))
     decouple_cond = bool(model_cfg.get("decouple_cond", True))
+    use_domain_mask = bool(model_cfg.get("use_domain_mask", False))
+    use_ref_pos = bool(model_cfg.get("use_ref_pos", False))
+    ref_points = int(model_cfg.get("ref_points", 8))
+    decode_mode = str(model_cfg.get("decode_mode", "grid"))
+    inr_depth = int(model_cfg.get("inr_depth", 8))
+    inr_dim = model_cfg.get("inr_dim", None)
+    inr_coord_dim = int(model_cfg.get("inr_coord_dim", 2))
     validate_cond = bool(training_cfg.get("validate_cond", False))
     strict_cond = bool(training_cfg.get("strict_cond", True))
 
@@ -343,6 +459,13 @@ def main():
         eq_embed_dim=eq_embed_dim,
         dom_frac=dom_frac,
         decouple_cond=decouple_cond,
+        use_domain_mask=use_domain_mask,
+        use_ref_pos=use_ref_pos,
+        ref_points=ref_points,
+        decode_mode=decode_mode,
+        inr_depth=inr_depth,
+        inr_dim=inr_dim,
+        inr_coord_dim=inr_coord_dim,
         validate_cond=False,  # we validate in the trainer; keep model fast
     ).to(device)
 
@@ -356,7 +479,9 @@ def main():
     # Prefer to set these per dataset in config, but this is a reasonable global fallback.
     default_eq_id = int(datasets_cfg[0].get("eq_id", 0))
     default_bc_type = int(datasets_cfg[0].get("bc_type", 0))
-    default_domain = datasets_cfg[0].get("domain", datasets_cfg[0].get("nu", 0.001))
+    default_domain = datasets_cfg[0].get("domain")
+    if default_domain is None:
+        default_domain = [0.0 for _ in range(domain_dim)]
 
     # Choose loader(s)
     if len(train_streams) == 1:
@@ -384,6 +509,7 @@ def main():
         device=device,
         default_meta=default_meta,
         point_dim=point_dim,
+        decode_mode=decode_mode,
         default_eq_id=default_eq_id,
         default_bc_type=default_bc_type,
         default_domain=default_domain,
@@ -394,6 +520,10 @@ def main():
     logger.info(f"[Sanity] cond.eq_id[0]={int(c0['eq_id'][0])} bc_type[0]={int(c0['bc_type'][0])} domain_shape={tuple(c0['domain'].shape)}")
 
     epochs = int(training_cfg["epochs"])
+    rollout_eval = bool(training_cfg.get("rollout_eval", False))
+    rollout_every = int(training_cfg.get("rollout_every", 0))
+    rollout_steps = int(training_cfg.get("rollout_steps", 20))
+    rollout_trajs = int(training_cfg.get("rollout_trajs", 4))
     for ep in range(1, epochs + 1):
         t0 = time.time()
         train_loss = run_epoch(
@@ -406,6 +536,7 @@ def main():
             dim=dim,
             default_meta=default_meta,
             point_dim=point_dim,
+            decode_mode=decode_mode,
             default_eq_id=default_eq_id,
             default_bc_type=default_bc_type,
             default_domain=default_domain,
@@ -424,6 +555,7 @@ def main():
                 dim=dim,
                 default_meta=default_meta,
                 point_dim=point_dim,
+                decode_mode=decode_mode,
                 default_eq_id=default_eq_id,
                 default_bc_type=default_bc_type,
                 default_domain=default_domain,
@@ -433,6 +565,16 @@ def main():
             logger.info(
                 f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test nRMSE={test_loss:.6f} | time={time.time()-t0:.1f}s"
             )
+            if rollout_eval and rollout_every > 0 and ep % rollout_every == 0:
+                r = rollout_eval_dataset(
+                    model,
+                    test_loader.dataset,
+                    steps=rollout_steps,
+                    num_trajs=rollout_trajs,
+                    device=device,
+                )
+                if r is not None:
+                    logger.info(f"[Epoch {ep:03d}] rollout nRMSE={r:.6f} steps={rollout_steps}")
         else:
             if not eval_all:
                 test_loss = run_epoch(
@@ -445,6 +587,7 @@ def main():
                     dim=dim,
                     default_meta=default_meta,
                     point_dim=point_dim,
+                    decode_mode=decode_mode,
                     default_eq_id=default_eq_id,
                     default_bc_type=default_bc_type,
                     default_domain=default_domain,
@@ -454,6 +597,16 @@ def main():
                 logger.info(
                     f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test(ds0) nRMSE={test_loss:.6f} | time={time.time()-t0:.1f}s"
                 )
+                if rollout_eval and rollout_every > 0 and ep % rollout_every == 0:
+                    r = rollout_eval_dataset(
+                        model,
+                        test_loader.dataset,
+                        steps=rollout_steps,
+                        num_trajs=rollout_trajs,
+                        device=device,
+                    )
+                    if r is not None:
+                        logger.info(f"[Epoch {ep:03d}] rollout(ds0) nRMSE={r:.6f} steps={rollout_steps}")
             else:
                 losses = []
                 for s in test_streams:
@@ -468,6 +621,7 @@ def main():
                         dim=dim,
                         default_meta=meta,
                         point_dim=point_dim,
+                        decode_mode=decode_mode,
                         default_eq_id=default_eq_id,
                         default_bc_type=default_bc_type,
                         default_domain=default_domain,
@@ -479,6 +633,21 @@ def main():
                 logger.info(
                     f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test {msg} | time={time.time()-t0:.1f}s"
                 )
+                if rollout_eval and rollout_every > 0 and ep % rollout_every == 0:
+                    r_list = []
+                    for s in test_streams:
+                        r = rollout_eval_dataset(
+                            model,
+                            s.loader.dataset,
+                            steps=rollout_steps,
+                            num_trajs=rollout_trajs,
+                            device=device,
+                        )
+                        if r is not None:
+                            r_list.append((s.name, r))
+                    if r_list:
+                        rmsg = " | ".join([f"{n}:{v:.6f}" for n, v in r_list])
+                        logger.info(f"[Epoch {ep:03d}] rollout {rmsg} steps={rollout_steps}")
 
 
 if __name__ == "__main__":

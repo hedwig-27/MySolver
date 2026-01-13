@@ -9,11 +9,15 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from utils.cond import ensure_cond_defaults, validate_cond_dict
+from cond import ensure_cond_defaults, validate_cond_dict
 
 
 def _modulate(x: torch.Tensor, shift: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
     return x * (1.0 + scale) + shift
+
+
+def _modulate_inr(x: torch.Tensor, shift: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+    return x * (1.0 + scale[:, None, :]) + shift[:, None, :]
 
 
 class FeedForward(nn.Module):
@@ -66,16 +70,19 @@ class ConditionConsolidator(nn.Module):
         bc_vocab: int,
         domain_dim: int,
         eq_embed_dim: int = 0,
+        use_domain_mask: bool = False,
         dropout: float = 0.0,
     ):
         super().__init__()
         self.cond_dim = cond_dim
         self.eq_embed = nn.Embedding(eq_vocab, cond_dim)
         self.bc_embed = nn.Embedding(bc_vocab, cond_dim)
+        self.use_domain_mask = bool(use_domain_mask)
 
         # Domain params encoder
+        domain_in_dim = domain_dim * (2 if self.use_domain_mask else 1)
         self.domain_mlp = nn.Sequential(
-            nn.Linear(domain_dim, cond_dim),
+            nn.Linear(domain_in_dim, cond_dim),
             nn.SiLU(),
             nn.Dropout(dropout),
             nn.Linear(cond_dim, cond_dim),
@@ -101,11 +108,15 @@ class ConditionConsolidator(nn.Module):
         eq_id = cond["eq_id"]      # (B,)
         bc_type = cond["bc_type"]  # (B,)
         domain = cond["domain"]    # (B, Dd)
+        if self.use_domain_mask and ("domain_mask" in cond) and (cond["domain_mask"] is not None):
+            domain = torch.cat([domain, cond["domain_mask"]], dim=-1)
 
         g = self.eq_embed(eq_id) + self.bc_embed(bc_type) + self.domain_mlp(domain)
 
-        if self.has_eq_embed and ("eq_embed" in cond) and (cond["eq_embed"] is not None):
-            g = g + self.eq_embed_mlp(cond["eq_embed"])
+        if self.has_eq_embed and ("eq_embed" in cond):
+            eq_embed = cond["eq_embed"]
+            if eq_embed is not None and (not torch.is_tensor(eq_embed) or eq_embed.numel() > 0):
+                g = g + self.eq_embed_mlp(eq_embed)
 
         return g  # (B, cond_dim)
 
@@ -407,6 +418,15 @@ class Unisolver1D(nn.Module):
         eq_embed_dim: int = 0,       # simulated "LLM embedding" dim (optional)
         dom_frac: float = 0.5,
         decouple_cond: bool = True,
+        use_domain_mask: bool = False,
+        # reference positional encoding
+        use_ref_pos: bool = False,
+        ref_points: int = 8,
+        # decoding mode
+        decode_mode: str = "grid",  # grid | inr
+        inr_depth: int = 8,
+        inr_dim: Optional[int] = None,
+        inr_coord_dim: int = 2,
         validate_cond: bool = False,
     ):
         super().__init__()
@@ -416,9 +436,16 @@ class Unisolver1D(nn.Module):
         self.dim = dim
         self.depth = depth
         self.validate_cond = validate_cond
+        self.use_ref_pos = bool(use_ref_pos)
+        self.ref_points = int(ref_points)
+        self._ref_cache: Dict[Tuple[int, str], torch.Tensor] = {}
+        self.decode_mode = str(decode_mode)
+        self.inr_depth = int(inr_depth)
+        self.inr_coord_dim = int(inr_coord_dim)
 
         # Patch embedding for observation
-        self.patch_proj = nn.Linear(patch_size * in_channels, dim)
+        patch_in_channels = in_channels + (self.ref_points if self.use_ref_pos else 0)
+        self.patch_proj = nn.Linear(patch_size * patch_in_channels, dim)
 
         # Conditioning
         self.cond_global = ConditionConsolidator(
@@ -427,6 +454,7 @@ class Unisolver1D(nn.Module):
             bc_vocab=bc_vocab,
             domain_dim=domain_dim,
             eq_embed_dim=eq_embed_dim,
+            use_domain_mask=use_domain_mask,
             dropout=dropout,
         )
 
@@ -490,6 +518,24 @@ class Unisolver1D(nn.Module):
         nn.init.zeros_(self.out_proj[-1].weight)
         nn.init.zeros_(self.out_proj[-1].bias)
 
+        # INR decoder (optional)
+        self.inr_dim = int(inr_dim) if inr_dim is not None else max(1, dim // 2)
+        if self.decode_mode == "inr":
+            self.inr_code_proj = nn.Sequential(
+                nn.LayerNorm(dim),
+                nn.Linear(dim, self.inr_depth * self.inr_dim),
+            )
+            self.inr_decoder = InrDecoder1D(
+                dim=self.inr_dim,
+                depth=self.inr_depth,
+                coord_dim=self.inr_coord_dim,
+            )
+            self.inr_out_proj = nn.Linear(self.inr_dim, out_channels)
+        else:
+            self.inr_code_proj = None
+            self.inr_decoder = None
+            self.inr_out_proj = None
+
     @staticmethod
     def _pad_1d(x: torch.Tensor, ps: int) -> Tuple[torch.Tensor, int]:
         # x: (B, X, C)
@@ -526,6 +572,17 @@ class Unisolver1D(nn.Module):
             + self.eq_embed_domain(domain)
         )
 
+    def _get_ref_pos(self, length: int, device: torch.device) -> torch.Tensor:
+        key = (length, str(device))
+        cached = self._ref_cache.get(key)
+        if cached is not None and cached.device == device:
+            return cached
+        x = torch.linspace(0, 1, length, dtype=torch.float32, device=device)
+        ref = torch.linspace(0, 1, self.ref_points, dtype=torch.float32, device=device)
+        pos = torch.abs(x[:, None] - ref[None, :]).contiguous()  # (X, ref_points)
+        self._ref_cache[key] = pos
+        return pos
+
     def forward(self, x: torch.Tensor, cond: Optional[Dict[str, Any]] = None) -> torch.Tensor:
         """
         x: (B, X, Cin)
@@ -547,13 +604,19 @@ class Unisolver1D(nn.Module):
         Xp = x_pad.shape[1]
         Np = Xp // ps
 
+        if self.use_ref_pos:
+            ref_pos = self._get_ref_pos(Xp, x.device).unsqueeze(0).repeat(B, 1, 1)
+            x_pad = torch.cat([x_pad, ref_pos], dim=-1)
+
         # Patchify observation
-        tokens = x_pad.reshape(B, Np, ps * Cin)
+        Cin_pad = x_pad.shape[-1]
+        tokens = x_pad.reshape(B, Np, ps * Cin_pad)
         h = self.patch_proj(tokens)  # (B, Np, D)
 
         # Build fake eq_embed if requested and missing
         if self.eq_embed_dim > 0:
-            if ("eq_embed" not in cond) or (cond["eq_embed"] is None):
+            eq_embed = cond.get("eq_embed", None)
+            if eq_embed is None or (torch.is_tensor(eq_embed) and eq_embed.numel() == 0):
                 cond["eq_embed"] = self._build_eq_embed(cond)
 
         # Consolidate global condition (B, cond_dim)
@@ -563,18 +626,19 @@ class Unisolver1D(nn.Module):
         point_cond = None
         key_padding_mask = None
 
-        if ("point" in cond) and (cond["point"] is not None):
+        point = cond.get("point", None)
+        if point is not None and (not torch.is_tensor(point) or point.numel() > 0):
             if self.point_patchify is None:
                 raise ValueError(
                     "cond includes 'point' but model was created with point_dim=0. "
                     "Set point_dim>0 and ensure point feature channels match."
                 )
-            point_cond = self.point_patchify(cond["point"], num_patches=Np, pad_x=pad_x)
+            point_cond = self.point_patchify(point, num_patches=Np, pad_x=pad_x)
 
             # Optional point_mask to support padding (token-level)
-            if ("point_mask" in cond) and (cond["point_mask"] is not None):
+            pm = cond.get("point_mask", None)
+            if pm is not None and (not torch.is_tensor(pm) or pm.numel() > 0):
                 # PyTorch MHA expects True for positions to ignore. Our point_mask convention is True=valid.
-                pm = cond["point_mask"]
                 if pm.dtype != torch.bool:
                     pm = pm.bool()
                 if pm.shape == (B, Np):
@@ -593,9 +657,66 @@ class Unisolver1D(nn.Module):
         for blk in self.blocks:
             h = blk(h, global_cond=global_cond, point_cond=point_cond, key_padding_mask=key_padding_mask)
 
-        # Unpatchify output
+        if self.decode_mode == "inr":
+            if self.inr_decoder is None or self.inr_code_proj is None or self.inr_out_proj is None:
+                raise RuntimeError("INR decoder is not initialized but decode_mode='inr'")
+            coords = cond.get("query_coords", None)
+            if coords is None:
+                raise ValueError("cond['query_coords'] is required for decode_mode='inr'")
+            if coords.ndim != 3:
+                raise ValueError("cond['query_coords'] must be (B, N, coord_dim)")
+            if coords.shape[0] != B:
+                raise ValueError("cond['query_coords'] batch mismatch")
+            code = self.inr_code_proj(h.mean(dim=1)).view(B, self.inr_depth, self.inr_dim)
+            inr_hidden = self.inr_decoder(coords, code)
+            out = self.inr_out_proj(inr_hidden)
+            return out
+
+        # Unpatchify output (grid decode)
         out = self.out_proj(h).reshape(B, Xp, self.out_channels)
         if pad_x > 0:
             out = out[:, :X, :]
 
         return out
+
+
+class InrDecoder1D(nn.Module):
+    def __init__(self, *, dim: int, depth: int, coord_dim: int):
+        super().__init__()
+        self.depth = int(depth)
+        self.layers = nn.ModuleList([])
+        for _ in range(self.depth):
+            self.layers.append(
+                nn.ModuleList(
+                    [
+                        nn.Sequential(
+                            nn.SiLU(),
+                            nn.Linear(dim, 3 * dim, bias=True),
+                        ),
+                        nn.Sequential(
+                            nn.Linear(dim, dim),
+                            nn.SiLU(),
+                            nn.Linear(dim, dim),
+                        ),
+                        nn.Linear(coord_dim, dim),
+                    ]
+                )
+            )
+        for i in range(self.depth):
+            nn.init.zeros_(self.layers[i][0][1].weight)
+            nn.init.zeros_(self.layers[i][0][1].bias)
+
+    def forward(self, coords: torch.Tensor, code: torch.Tensor) -> torch.Tensor:
+        # coords: (B, N, coord_dim), code: (B, depth, dim)
+        hidden_state = None
+        for idx, (modulation, dense, coord_enc) in enumerate(self.layers):
+            hidden_tmp = modulation(code[:, idx, :])
+            scale, shift, gate = hidden_tmp.chunk(3, dim=-1)
+            tmp = coord_enc(coords)
+            if hidden_state is None:
+                hidden_state = tmp
+            else:
+                hidden_state = hidden_state * tmp
+            affine = _modulate_inr(hidden_state, shift, scale)
+            hidden_state = gate[:, None, :] * dense(affine) + hidden_state
+        return hidden_state

@@ -4,7 +4,7 @@ dataset:
   name: ds
   dim: 1
   loader: data.ds1d.load_DS1D
-  path: ../UPS/datasets/1D_diff-sorp_NA_NA.h5
+  path: datasets/1D_diff-sorp_NA_NA.h5
   n_res: 128
   timesteps: 21
   n_train_traj: 4500

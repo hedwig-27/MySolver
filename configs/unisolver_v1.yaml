@@ -6,37 +6,47 @@ datasets:
   - name: burgers_nu0.001
     dim: 1
     loader: data.burgers1d_unisolver_v1.load_Burgers1D_Unisolver
-    path: ../UPS/datasets/1D_Burgers_Sols_Nu0.001.hdf5
+    path: datasets/1D_Burgers_Sols_Nu0.001.hdf5
     n_res: 128
     timesteps: 41
     n_train_traj: 4500
     n_test_traj: 1000
     include_grid: true
     normalize: true
+    task: one_step
+    num_query: 8192
+    coord_norm: true
     weight: 1.0
 
   - name: advection_beta0.4
     dim: 1
     loader: data.advection1d_unisolver_v1.load_Advection1D_Unisolver
-    path: ../UPS/datasets/1D_Advection_Sols_beta0.4.hdf5
+    path: datasets/1D_Advection_Sols_beta0.4.hdf5
     n_res: 128
     timesteps: 41
     n_train_traj: 4500
     n_test_traj: 1000
     include_grid: true
     normalize: true
+    task: one_step
+    num_query: 8192
+    coord_norm: true
     weight: 1.0
 
   - name: ds1d
     dim: 1
     loader: data.ds1d_unisolver_v1.load_DS1D_Unisolver
-    path: ../UPS/datasets/1D_diff-sorp_NA_NA.h5
+    path: datasets/1D_diff-sorp_NA_NA.h5
     n_res: 128
     timesteps: 21
     n_train_traj: 4500
     n_test_traj: 1000
     include_grid: true
     normalize: true
+    task: one_step
+    num_query: 8192
+    coord_norm: true
+    t_range: [0.0, 500.0]
     weight: 1.0
 
 model:
@@ -46,28 +56,40 @@ model:
   heads: 8
   mlp_ratio: 4.0
   dropout: 0.0
+  use_ref_pos: true
+  ref_points: 8
+  decode_mode: grid
+  inr_depth: 8
+  inr_dim: 64
+  inr_coord_dim: 2
 
   # conditioning
   cond_dim: 128
   eq_vocab: 16
   bc_vocab: 16
-  domain_dim: 1
-  point_dim: 1
-  eq_embed_dim: 64
+  domain_dim: 3
+  point_dim: 6
+  eq_embed_dim: 384
   dom_frac: 0.5
   decouple_cond: true
+  use_domain_mask: true
 
 conditioning:
-  registry_path: configs/pde_conditions.yaml
+  registry_path: cond/pde_conditions.yaml
+  eq_embed_path: embeddings/eq_embed_minilm.npz
 
 training:
   seed: 0
   batch_size: 32
   lr: 0.00005
   weight_decay: 0.00001
-  epochs: 50
+  epochs: 100
   num_workers: 0
   strict_cond: true
+  rollout_eval: true
+  rollout_every: 10
+  rollout_steps: 20
+  rollout_trajs: 8
 
   # mixing-related (harmless for 1 dataset, future-proof)
   steps_per_epoch: 5000

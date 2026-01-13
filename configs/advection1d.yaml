@@ -3,7 +3,7 @@ dataset:
   name: advection
   dim: 1
   loader: data.advection1d.load_Advection1D
-  path: ../UPS/datasets/1D_Advection_Sols_beta0.4.hdf5
+  path: datasets/1D_Advection_Sols_beta0.4.hdf5
   n_res: 128
   timesteps: 41
   n_train_traj: 4500

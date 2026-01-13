@@ -3,7 +3,7 @@ dataset:
   name: burgers
   dim: 1
   loader: data.burgers1d.load_Burgers1D
-  path: ../UPS/datasets/1D_Burgers_Sols_Nu0.001.hdf5
+  path: datasets/1D_Burgers_Sols_Nu0.001.hdf5
   n_res: 128
   timesteps: 41
   n_train_traj: 4500

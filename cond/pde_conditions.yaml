@@ -1,0 +1,55 @@
+# pde_conditions.yaml
+# 条件注册表，按 datasets.name 规则匹配并生成六个条件字段。
+
+version: 1
+
+defaults:
+  bc_type: PERIODIC
+  domain:
+    schema: [nu, beta, D]
+    default: [0.0, 0.0, 0.0]
+    active: []
+    source: default
+  point:
+    sources: [grid, boundary_mask, zeros]
+    include_comp_mask: true
+  eq_embed_source: minilm
+  eq_embed_dim: 384
+  warnings: true
+
+rules:
+  - name_regex: "^burgers.*"
+    eq_id: BURGERS_1D
+    bc_type: PERIODIC
+    eq_text: "u_t + (u^2/2)_x = (nu/pi) u_xx"
+    domain:
+      source: attr_nu
+      default: [0.001, 0.0, 0.0]
+      active: [nu]
+    point:
+      sources: [grid, boundary_mask, zeros]
+      include_comp_mask: true
+
+  - name_regex: "^advection.*"
+    eq_id: ADVECTION_1D
+    bc_type: PERIODIC
+    eq_text: "u_t + beta u_x = 0"
+    domain:
+      source: attr_beta
+      default: [0.0, 0.4, 0.0]
+      active: [beta]
+    point:
+      sources: [grid, boundary_mask, zeros]
+      include_comp_mask: true
+
+  - name_regex: "^ds1d.*"
+    eq_id: DIFFUSION_1D
+    bc_type: DIRICHLET
+    eq_text: "u_t = (D/R(u)) u_xx"
+    domain:
+      source: default
+      default: [0.0, 0.0, 0.0005]
+      active: [D]
+    point:
+      sources: [grid, boundary_mask, zeros]
+      include_comp_mask: true
