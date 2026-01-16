@@ -3,3 +3,4 @@ __pycache__
 Unisolver
 error.log
 datasets
+*.pt

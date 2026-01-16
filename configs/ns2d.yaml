@@ -3,8 +3,8 @@ experiment_name: ns2d_fno
 dataset:
   name: ns
   dim: 2
-  loader: data.ns2d.load_NS2D
-  path: datasets/2D_CFD_Rand_M0.1_Eta0.1_Zeta0.1_periodic_128_Train.hdf5
+  loader: dataloader.fno.load_NS2D
+  path: datasets/UPS/2D_CFD_Rand_M0.1_Eta0.1_Zeta0.1_periodic_128_Train.hdf5
   n_res: 128
   timesteps: 21
   n_train_traj: 4500

@@ -11,8 +11,8 @@ defaults:
     active: []
     source: default
   point:
-    sources: [grid, boundary_mask, zeros]
-    include_comp_mask: true
+    sources: [broadcast_domain]
+    include_comp_mask: false
   eq_embed_source: minilm
   eq_embed_dim: 384
   warnings: true
@@ -21,14 +21,14 @@ rules:
   - name_regex: "^burgers.*"
     eq_id: BURGERS_1D
     bc_type: PERIODIC
-    eq_text: "u_t + (u^2/2)_x = (nu/pi) u_xx"
+    eq_text: "u_t + (u^2/2)_x = nu u_xx"
     domain:
       source: attr_nu
       default: [0.001, 0.0, 0.0]
       active: [nu]
     point:
-      sources: [grid, boundary_mask, zeros]
-      include_comp_mask: true
+      sources: [broadcast_domain]
+      include_comp_mask: false
 
   - name_regex: "^advection.*"
     eq_id: ADVECTION_1D
@@ -39,8 +39,44 @@ rules:
       default: [0.0, 0.4, 0.0]
       active: [beta]
     point:
-      sources: [grid, boundary_mask, zeros]
-      include_comp_mask: true
+      sources: [broadcast_domain]
+      include_comp_mask: false
+
+  - name_regex: "^gen_advection.*"
+    eq_id: ADVECTION_1D
+    bc_type: PERIODIC
+    eq_text: "u_t + (beta + c(x)) u_x = 0"
+    domain:
+      source: attr_beta
+      default: [0.0, 0.5, 0.0]
+      active: [beta]
+    point:
+      sources: [none]
+      include_comp_mask: false
+
+  - name_regex: "^gen_burgers.*"
+    eq_id: BURGERS_1D
+    bc_type: PERIODIC
+    eq_text: "u_t + (u^2/2)_x = nu u_xx + f(x)"
+    domain:
+      source: attr_nu
+      default: [0.01, 0.0, 0.0]
+      active: [nu]
+    point:
+      sources: [none]
+      include_comp_mask: false
+
+  - name_regex: "^gen_diffusion.*"
+    eq_id: DIFFUSION_1D
+    bc_type: PERIODIC
+    eq_text: "u_t = ((D + kappa(x)) u_x)_x"
+    domain:
+      source: default
+      default: [0.0, 0.0, 0.01]
+      active: [D]
+    point:
+      sources: [none]
+      include_comp_mask: false
 
   - name_regex: "^ds1d.*"
     eq_id: DIFFUSION_1D
@@ -51,5 +87,5 @@ rules:
       default: [0.0, 0.0, 0.0005]
       active: [D]
     point:
-      sources: [grid, boundary_mask, zeros]
-      include_comp_mask: true
+      sources: [broadcast_domain]
+      include_comp_mask: false

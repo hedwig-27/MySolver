@@ -3,8 +3,8 @@ experiment_name: ds1d_fno
 dataset:
   name: ds
   dim: 1
-  loader: data.ds1d.load_DS1D
-  path: datasets/1D_diff-sorp_NA_NA.h5
+  loader: dataloader.fno.load_DS1D
+  path: datasets/UPS/1D_diff-sorp_NA_NA.h5
   n_res: 128
   timesteps: 21
   n_train_traj: 4500

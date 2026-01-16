@@ -1,0 +1,86 @@
+experiment_name: gen_multi_unisolver
+
+datasets:
+  - name: gen_advection
+    dim: 1
+    loader: dataloader.unisolver.load_GeneratedAdvection1D_Unisolver
+    path: datasets/generated/gen_advection1d_v1.hdf5
+    n_res: 128
+    timesteps: 41
+    n_train_traj: 800
+    n_test_traj: 200
+    include_grid: false
+    normalize: true
+    task: one_step
+    weight: 1.0
+
+  - name: gen_burgers
+    dim: 1
+    loader: dataloader.unisolver.load_GeneratedBurgers1D_Unisolver
+    path: datasets/generated/gen_burgers1d_v1.hdf5
+    n_res: 128
+    timesteps: 41
+    n_train_traj: 800
+    n_test_traj: 200
+    include_grid: false
+    normalize: true
+    task: one_step
+    weight: 1.0
+
+  - name: gen_diffusion
+    dim: 1
+    loader: dataloader.unisolver.load_GeneratedDiffusion1D_Unisolver
+    path: datasets/generated/gen_diffusion1d_v1.hdf5
+    n_res: 128
+    timesteps: 41
+    n_train_traj: 800
+    n_test_traj: 200
+    include_grid: false
+    normalize: true
+    task: one_step
+    weight: 1.0
+
+model:
+  patch_size: 16
+  dim: 128
+  depth: 4
+  heads: 8
+  mlp_ratio: 4.0
+  dropout: 0.0
+  use_ref_pos: true
+  ref_points: 8
+  decode_mode: grid
+
+  # conditioning
+  cond_dim: 128
+  eq_vocab: 16
+  bc_vocab: 16
+  domain_dim: 3
+  point_dim: 1
+  eq_embed_dim: 384
+  dom_frac: 0.5
+  decouple_cond: true
+  use_domain_mask: true
+
+conditioning:
+  registry_path: cond/pde_conditions.yaml
+  eq_embed_path: embeddings/eq_embed_minilm.npz
+
+training:
+  seed: 0
+  batch_size: 32
+  lr: 0.00005
+  weight_decay: 0.00001
+  epochs: 50
+  num_workers: 0
+  strict_cond: true
+  rollout_eval: false
+  save_best: true
+  save_last: true
+  steps_per_epoch: 2000
+  eval_all_datasets: true
+
+logging:
+  output_dir: results
+  logger_name: train-gen-multi
+  log_prefix: gen_multi_unisolver

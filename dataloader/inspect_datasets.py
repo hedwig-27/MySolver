@@ -6,11 +6,11 @@ import numpy as np
 # Config: modify here
 # =========================
 
-DATASET = "datasets/2D_CFD_Rand_M0.1_Eta0.1_Zeta0.1_periodic_128_Train.hdf5"
-# DATASET = "datasets/2D_rdb_NA_NA.h5"
-# DATASET = "datasets/1D_diff-sorp_NA_NA.h5"
-# DATASET = "datasets/1D_Advection_Sols_beta0.4.hdf5"
-# DATASET = "datasets/1D_Burgers_Sols_Nu0.001.hdf5"
+DATASET = "datasets/UPS/2D_CFD_Rand_M0.1_Eta0.1_Zeta0.1_periodic_128_Train.hdf5"
+# DATASET = "datasets/UPS/2D_rdb_NA_NA.h5"
+# DATASET = "datasets/UPS/1D_diff-sorp_NA_NA.h5"
+# DATASET = "datasets/UPS/1D_Advection_Sols_beta0.4.hdf5"
+# DATASET = "datasets/UPS/1D_Burgers_Sols_Nu0.001.hdf5"
 
 
 # For .h5 sample-per-group files only:

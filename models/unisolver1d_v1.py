@@ -286,7 +286,7 @@ class AdaLNGatedDecoupledBlock(nn.Module):
         x_pt_m = _modulate(x_pt, shift_pt, scale_pt)
         x_mod = torch.cat([x_dom_m, x_pt_m], dim=-1)
 
-        gate = torch.cat([torch.sigmoid(gate_dom), torch.sigmoid(gate_pt)], dim=-1)
+        gate = torch.cat([gate_dom, gate_pt], dim=-1)
         return x_mod, gate
 
     def forward(
@@ -364,7 +364,6 @@ class AdaLNGatedBlockCombined(nn.Module):
             raise ValueError("which must be 'msa' or 'mlp'")
 
         x_mod = _modulate(x, shift, scale)
-        gate = torch.sigmoid(gate)
         return x_mod, gate
 
     def forward(
@@ -427,6 +426,7 @@ class Unisolver1D(nn.Module):
         inr_depth: int = 8,
         inr_dim: Optional[int] = None,
         inr_coord_dim: int = 2,
+        inr_code_mode: str = "weighted",  # mean | weighted
         validate_cond: bool = False,
     ):
         super().__init__()
@@ -442,6 +442,7 @@ class Unisolver1D(nn.Module):
         self.decode_mode = str(decode_mode)
         self.inr_depth = int(inr_depth)
         self.inr_coord_dim = int(inr_coord_dim)
+        self.inr_code_mode = str(inr_code_mode)
 
         # Patch embedding for observation
         patch_in_channels = in_channels + (self.ref_points if self.use_ref_pos else 0)
@@ -521,10 +522,11 @@ class Unisolver1D(nn.Module):
         # INR decoder (optional)
         self.inr_dim = int(inr_dim) if inr_dim is not None else max(1, dim // 2)
         if self.decode_mode == "inr":
-            self.inr_code_proj = nn.Sequential(
-                nn.LayerNorm(dim),
-                nn.Linear(dim, self.inr_depth * self.inr_dim),
-            )
+            if self.inr_code_mode not in ("mean", "weighted"):
+                raise ValueError(f"Unsupported inr_code_mode: {self.inr_code_mode}")
+            self.inr_token_norm = nn.LayerNorm(dim)
+            self.inr_token_proj = nn.Linear(dim, self.inr_depth * self.inr_dim)
+            self.inr_token_gate = nn.Linear(dim, self.inr_depth) if self.inr_code_mode == "weighted" else None
             self.inr_decoder = InrDecoder1D(
                 dim=self.inr_dim,
                 depth=self.inr_depth,
@@ -532,7 +534,9 @@ class Unisolver1D(nn.Module):
             )
             self.inr_out_proj = nn.Linear(self.inr_dim, out_channels)
         else:
-            self.inr_code_proj = None
+            self.inr_token_norm = None
+            self.inr_token_proj = None
+            self.inr_token_gate = None
             self.inr_decoder = None
             self.inr_out_proj = None
 
@@ -658,7 +662,7 @@ class Unisolver1D(nn.Module):
             h = blk(h, global_cond=global_cond, point_cond=point_cond, key_padding_mask=key_padding_mask)
 
         if self.decode_mode == "inr":
-            if self.inr_decoder is None or self.inr_code_proj is None or self.inr_out_proj is None:
+            if self.inr_decoder is None or self.inr_token_proj is None or self.inr_out_proj is None:
                 raise RuntimeError("INR decoder is not initialized but decode_mode='inr'")
             coords = cond.get("query_coords", None)
             if coords is None:
@@ -667,7 +671,18 @@ class Unisolver1D(nn.Module):
                 raise ValueError("cond['query_coords'] must be (B, N, coord_dim)")
             if coords.shape[0] != B:
                 raise ValueError("cond['query_coords'] batch mismatch")
-            code = self.inr_code_proj(h.mean(dim=1)).view(B, self.inr_depth, self.inr_dim)
+            h_norm = self.inr_token_norm(h)
+            token_proj = self.inr_token_proj(h_norm).view(B, Np, self.inr_depth, self.inr_dim)
+            if self.inr_token_gate is not None:
+                weights = self.inr_token_gate(h_norm)  # (B, Np, depth)
+                if pad_x > 0:
+                    token_mask = torch.ones((B, Np), device=h.device, dtype=torch.bool)
+                    token_mask[:, -1] = False
+                    weights = weights.masked_fill(~token_mask[:, :, None], float("-inf"))
+                weights = torch.softmax(weights, dim=1)
+                code = (weights.unsqueeze(-1) * token_proj).sum(dim=1)
+            else:
+                code = token_proj.mean(dim=1)
             inr_hidden = self.inr_decoder(coords, code)
             out = self.inr_out_proj(inr_hidden)
             return out

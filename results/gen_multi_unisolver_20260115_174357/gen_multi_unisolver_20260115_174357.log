@@ -1,0 +1,156 @@
+2026-01-15 17:43:58,432 | INFO | {
+  "experiment_name": "gen_multi_unisolver",
+  "datasets": [
+    {
+      "name": "gen_advection",
+      "dim": 1,
+      "loader": "dataloader.unisolver.load_GeneratedAdvection1D_Unisolver",
+      "path": "datasets/generated/gen_advection1d_v1.hdf5",
+      "n_res": 128,
+      "timesteps": 41,
+      "n_train_traj": 200,
+      "n_test_traj": 50,
+      "include_grid": false,
+      "normalize": true,
+      "task": "one_step",
+      "weight": 1.0
+    },
+    {
+      "name": "gen_burgers",
+      "dim": 1,
+      "loader": "dataloader.unisolver.load_GeneratedBurgers1D_Unisolver",
+      "path": "datasets/generated/gen_burgers1d_v1.hdf5",
+      "n_res": 128,
+      "timesteps": 41,
+      "n_train_traj": 200,
+      "n_test_traj": 50,
+      "include_grid": false,
+      "normalize": true,
+      "task": "one_step",
+      "weight": 1.0
+    },
+    {
+      "name": "gen_diffusion",
+      "dim": 1,
+      "loader": "dataloader.unisolver.load_GeneratedDiffusion1D_Unisolver",
+      "path": "datasets/generated/gen_diffusion1d_v1.hdf5",
+      "n_res": 128,
+      "timesteps": 41,
+      "n_train_traj": 200,
+      "n_test_traj": 50,
+      "include_grid": false,
+      "normalize": true,
+      "task": "one_step",
+      "weight": 1.0
+    }
+  ],
+  "model": {
+    "patch_size": 16,
+    "dim": 128,
+    "depth": 4,
+    "heads": 8,
+    "mlp_ratio": 4.0,
+    "dropout": 0.0,
+    "use_ref_pos": true,
+    "ref_points": 8,
+    "decode_mode": "grid",
+    "cond_dim": 128,
+    "eq_vocab": 16,
+    "bc_vocab": 16,
+    "domain_dim": 3,
+    "point_dim": 1,
+    "eq_embed_dim": 384,
+    "dom_frac": 0.5,
+    "decouple_cond": true,
+    "use_domain_mask": true
+  },
+  "conditioning": {
+    "registry_path": "cond/pde_conditions.yaml",
+    "eq_embed_path": "embeddings/eq_embed_minilm.npz"
+  },
+  "training": {
+    "seed": 0,
+    "batch_size": 32,
+    "lr": 5e-05,
+    "weight_decay": 1e-05,
+    "epochs": 100,
+    "num_workers": 0,
+    "strict_cond": true,
+    "rollout_eval": false,
+    "save_best": true,
+    "save_last": true,
+    "steps_per_epoch": 2000,
+    "eval_all_datasets": true
+  },
+  "logging": {
+    "output_dir": "results",
+    "logger_name": "train-gen-multi",
+    "log_prefix": "gen_multi_unisolver"
+  }
+}
+2026-01-15 17:43:58,434 | INFO | [CondRegistry] path=cond/pde_conditions.yaml
+2026-01-15 17:43:58,434 | INFO | [CondRegistry] eq_embed_path=embeddings/eq_embed_minilm.npz
+2026-01-15 17:43:58,570 | INFO | [Dataset 0] name=gen_advection dim=1 C=1 weight=1.0
+2026-01-15 17:43:58,570 | INFO | [Dataset 0] train_batches=250 test_batches=63
+2026-01-15 17:43:58,571 | INFO | [Dataset 0] stats mean=0.0018492662347853184 std=0.7607715825898743
+2026-01-15 17:43:58,643 | INFO | [Dataset 1] name=gen_burgers dim=1 C=1 weight=1.0
+2026-01-15 17:43:58,643 | INFO | [Dataset 1] train_batches=250 test_batches=63
+2026-01-15 17:43:58,643 | INFO | [Dataset 1] stats mean=1.4246963608854912e-09 std=0.7480438451631165
+2026-01-15 17:43:58,718 | INFO | [Dataset 2] name=gen_diffusion dim=1 C=1 weight=1.0
+2026-01-15 17:43:58,718 | INFO | [Dataset 2] train_batches=250 test_batches=63
+2026-01-15 17:43:58,718 | INFO | [Dataset 2] stats mean=3.939721437973276e-09 std=0.7488439183099366
+2026-01-15 17:43:58,718 | INFO | [Channels] dim=1, C=1, include_grid=False, in=1, out=1
+2026-01-15 17:44:03,079 | INFO | [Mix] Multi-dataset mode (mix train). Will eval ALL datasets separately.
+2026-01-15 17:44:03,258 | INFO | [Sanity] x=(32, 128, 1) y=(32, 128, 1) cond_keys=['eq_id', 'bc_type', 'domain', 'domain_mask', 'point', 'point_mask', 'eq_embed'] meta={'dataset_id': 2, 'dataset_name': 'gen_diffusion'}
+2026-01-15 17:44:03,259 | INFO | [Sanity] cond.eq_id[0]=2 bc_type[0]=0 domain_shape=(32, 3)
+2026-01-15 17:45:58,252 | INFO | [Epoch 001] train nRMSE=0.107355 | test gen_advection:0.031835 | gen_burgers:0.037164 | gen_diffusion:0.021336 | time=115.0s
+2026-01-15 17:47:50,527 | INFO | [Epoch 002] train nRMSE=0.015792 | test gen_advection:0.030259 | gen_burgers:0.014289 | gen_diffusion:0.016512 | time=112.2s
+2026-01-15 17:49:44,388 | INFO | [Epoch 003] train nRMSE=0.011195 | test gen_advection:0.009760 | gen_burgers:0.009047 | gen_diffusion:0.007537 | time=113.7s
+2026-01-15 17:51:36,224 | INFO | [Epoch 004] train nRMSE=0.010109 | test gen_advection:0.017185 | gen_burgers:0.008914 | gen_diffusion:0.011426 | time=111.7s
+2026-01-15 17:53:28,381 | INFO | [Epoch 005] train nRMSE=0.009486 | test gen_advection:0.008992 | gen_burgers:0.011129 | gen_diffusion:0.007790 | time=112.1s
+2026-01-15 17:55:21,307 | INFO | [Epoch 006] train nRMSE=0.008900 | test gen_advection:0.010643 | gen_burgers:0.005423 | gen_diffusion:0.007010 | time=112.9s
+2026-01-15 17:57:14,123 | INFO | [Epoch 007] train nRMSE=0.008328 | test gen_advection:0.011330 | gen_burgers:0.008798 | gen_diffusion:0.006581 | time=112.7s
+2026-01-15 17:58:58,674 | INFO | [Epoch 008] train nRMSE=0.007858 | test gen_advection:0.009617 | gen_burgers:0.007251 | gen_diffusion:0.008674 | time=104.5s
+2026-01-15 18:00:44,694 | INFO | [Epoch 009] train nRMSE=0.007371 | test gen_advection:0.017937 | gen_burgers:0.011144 | gen_diffusion:0.010846 | time=106.0s
+2026-01-15 18:02:30,250 | INFO | [Epoch 010] train nRMSE=0.007522 | test gen_advection:0.008049 | gen_burgers:0.004643 | gen_diffusion:0.005165 | time=105.5s
+2026-01-15 18:04:15,468 | INFO | [Epoch 011] train nRMSE=0.006797 | test gen_advection:0.008547 | gen_burgers:0.004519 | gen_diffusion:0.009947 | time=105.1s
+2026-01-15 18:06:01,703 | INFO | [Epoch 012] train nRMSE=0.007111 | test gen_advection:0.009996 | gen_burgers:0.006981 | gen_diffusion:0.005721 | time=106.2s
+2026-01-15 18:07:52,100 | INFO | [Epoch 013] train nRMSE=0.007017 | test gen_advection:0.009050 | gen_burgers:0.006220 | gen_diffusion:0.005456 | time=110.3s
+2026-01-15 18:10:11,115 | INFO | [Epoch 014] train nRMSE=0.006418 | test gen_advection:0.006416 | gen_burgers:0.004046 | gen_diffusion:0.005152 | time=139.0s
+2026-01-15 18:12:15,281 | INFO | [Epoch 015] train nRMSE=0.006237 | test gen_advection:0.006273 | gen_burgers:0.004523 | gen_diffusion:0.006290 | time=124.0s
+2026-01-15 18:14:01,892 | INFO | [Epoch 016] train nRMSE=0.006291 | test gen_advection:0.006349 | gen_burgers:0.004974 | gen_diffusion:0.004991 | time=106.5s
+2026-01-15 18:15:49,084 | INFO | [Epoch 017] train nRMSE=0.006093 | test gen_advection:0.007260 | gen_burgers:0.004418 | gen_diffusion:0.005040 | time=107.1s
+2026-01-15 18:17:34,557 | INFO | [Epoch 018] train nRMSE=0.005973 | test gen_advection:0.007547 | gen_burgers:0.004236 | gen_diffusion:0.006128 | time=105.4s
+2026-01-15 18:19:22,557 | INFO | [Epoch 019] train nRMSE=0.005877 | test gen_advection:0.006968 | gen_burgers:0.004638 | gen_diffusion:0.004662 | time=107.9s
+2026-01-15 18:21:08,190 | INFO | [Epoch 020] train nRMSE=0.005431 | test gen_advection:0.007084 | gen_burgers:0.005179 | gen_diffusion:0.005397 | time=105.6s
+2026-01-15 18:22:55,058 | INFO | [Epoch 021] train nRMSE=0.005497 | test gen_advection:0.006550 | gen_burgers:0.003292 | gen_diffusion:0.005835 | time=106.8s
+2026-01-15 18:24:40,035 | INFO | [Epoch 022] train nRMSE=0.005400 | test gen_advection:0.005950 | gen_burgers:0.003495 | gen_diffusion:0.005360 | time=104.9s
+2026-01-15 18:26:27,658 | INFO | [Epoch 023] train nRMSE=0.005514 | test gen_advection:0.008659 | gen_burgers:0.004400 | gen_diffusion:0.007419 | time=107.5s
+2026-01-15 18:28:15,138 | INFO | [Epoch 024] train nRMSE=0.005543 | test gen_advection:0.006696 | gen_burgers:0.005425 | gen_diffusion:0.004931 | time=107.4s
+2026-01-15 18:30:03,155 | INFO | [Epoch 025] train nRMSE=0.005015 | test gen_advection:0.007367 | gen_burgers:0.005792 | gen_diffusion:0.004951 | time=108.0s
+2026-01-15 18:31:49,891 | INFO | [Epoch 026] train nRMSE=0.005412 | test gen_advection:0.008155 | gen_burgers:0.004024 | gen_diffusion:0.004625 | time=106.7s
+2026-01-15 18:33:37,783 | INFO | [Epoch 027] train nRMSE=0.004860 | test gen_advection:0.008857 | gen_burgers:0.006277 | gen_diffusion:0.005078 | time=107.8s
+2026-01-15 18:35:25,145 | INFO | [Epoch 028] train nRMSE=0.005185 | test gen_advection:0.006408 | gen_burgers:0.006885 | gen_diffusion:0.005742 | time=107.3s
+2026-01-15 18:37:11,298 | INFO | [Epoch 029] train nRMSE=0.004816 | test gen_advection:0.006982 | gen_burgers:0.002619 | gen_diffusion:0.004453 | time=106.1s
+2026-01-15 18:38:58,214 | INFO | [Epoch 030] train nRMSE=0.004844 | test gen_advection:0.006649 | gen_burgers:0.005104 | gen_diffusion:0.004390 | time=106.8s
+2026-01-15 18:40:44,980 | INFO | [Epoch 031] train nRMSE=0.004900 | test gen_advection:0.005848 | gen_burgers:0.004955 | gen_diffusion:0.003929 | time=106.7s
+2026-01-15 18:42:32,373 | INFO | [Epoch 032] train nRMSE=0.004703 | test gen_advection:0.005961 | gen_burgers:0.003340 | gen_diffusion:0.004157 | time=107.3s
+2026-01-15 18:44:19,541 | INFO | [Epoch 033] train nRMSE=0.004909 | test gen_advection:0.005340 | gen_burgers:0.002700 | gen_diffusion:0.004512 | time=107.0s
+2026-01-15 18:46:08,815 | INFO | [Epoch 034] train nRMSE=0.004755 | test gen_advection:0.007129 | gen_burgers:0.004947 | gen_diffusion:0.004316 | time=109.1s
+2026-01-15 18:48:01,905 | INFO | [Epoch 035] train nRMSE=0.004441 | test gen_advection:0.005485 | gen_burgers:0.003131 | gen_diffusion:0.003764 | time=113.0s
+2026-01-15 18:49:56,705 | INFO | [Epoch 036] train nRMSE=0.004820 | test gen_advection:0.006498 | gen_burgers:0.003060 | gen_diffusion:0.004301 | time=114.7s
+2026-01-15 18:51:51,423 | INFO | [Epoch 037] train nRMSE=0.004452 | test gen_advection:0.005445 | gen_burgers:0.003144 | gen_diffusion:0.003373 | time=114.7s
+2026-01-15 18:53:45,822 | INFO | [Epoch 038] train nRMSE=0.004563 | test gen_advection:0.006082 | gen_burgers:0.003254 | gen_diffusion:0.003962 | time=114.3s
+2026-01-15 18:55:39,507 | INFO | [Epoch 039] train nRMSE=0.004414 | test gen_advection:0.008223 | gen_burgers:0.016439 | gen_diffusion:0.022048 | time=113.6s
+2026-01-15 18:57:33,047 | INFO | [Epoch 040] train nRMSE=0.004551 | test gen_advection:0.005380 | gen_burgers:0.006104 | gen_diffusion:0.003973 | time=113.5s
+2026-01-15 18:59:25,305 | INFO | [Epoch 041] train nRMSE=0.004440 | test gen_advection:0.006968 | gen_burgers:0.002832 | gen_diffusion:0.004518 | time=112.2s
+2026-01-15 19:01:17,022 | INFO | [Epoch 042] train nRMSE=0.004456 | test gen_advection:0.006322 | gen_burgers:0.005210 | gen_diffusion:0.003590 | time=111.7s
+2026-01-15 19:03:09,012 | INFO | [Epoch 043] train nRMSE=0.004320 | test gen_advection:0.006353 | gen_burgers:0.003309 | gen_diffusion:0.003569 | time=111.9s
+2026-01-15 19:04:56,786 | INFO | [Epoch 044] train nRMSE=0.004426 | test gen_advection:0.005743 | gen_burgers:0.003363 | gen_diffusion:0.003770 | time=107.7s
+2026-01-15 19:06:45,773 | INFO | [Epoch 045] train nRMSE=0.004363 | test gen_advection:0.007699 | gen_burgers:0.003783 | gen_diffusion:0.003597 | time=108.9s
+2026-01-15 19:08:32,426 | INFO | [Epoch 046] train nRMSE=0.004249 | test gen_advection:0.007151 | gen_burgers:0.003198 | gen_diffusion:0.006394 | time=106.6s
+2026-01-15 19:10:18,172 | INFO | [Epoch 047] train nRMSE=0.004168 | test gen_advection:0.005890 | gen_burgers:0.002755 | gen_diffusion:0.003897 | time=105.7s
+2026-01-15 19:12:07,815 | INFO | [Epoch 048] train nRMSE=0.004167 | test gen_advection:0.006448 | gen_burgers:0.003132 | gen_diffusion:0.003858 | time=109.6s
+2026-01-15 19:13:57,618 | INFO | [Epoch 049] train nRMSE=0.004243 | test gen_advection:0.005534 | gen_burgers:0.003029 | gen_diffusion:0.003720 | time=109.7s
+2026-01-15 19:15:48,433 | INFO | [Epoch 050] train nRMSE=0.004395 | test gen_advection:0.007452 | gen_burgers:0.004126 | gen_diffusion:0.005103 | time=110.8s
+2026-01-15 19:17:34,431 | INFO | [Epoch 051] train nRMSE=0.004235 | test gen_advection:0.005225 | gen_burgers:0.003000 | gen_diffusion:0.003728 | time=105.9s

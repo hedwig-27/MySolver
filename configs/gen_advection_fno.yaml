@@ -1,0 +1,29 @@
+experiment_name: gen_advection_fno
+dataset:
+  name: gen_advection
+  dim: 1
+  loader: dataloader.fno.load_GeneratedAdvection1D
+  path: datasets/generated/gen_advection1d_v1.hdf5
+  n_res: 128
+  timesteps: 41
+  n_train_traj: 800
+  n_test_traj: 200
+  include_grid: true
+  normalize: true
+model:
+  modes: 12
+  width: 64
+  n_layers: 4
+training:
+  seed: 0
+  batch_size: 32
+  lr: 0.00005
+  weight_decay: 0.00001
+  epochs: 50
+  num_workers: 0
+  save_best: true
+  save_last: true
+logging:
+  output_dir: results
+  logger_name: train-gen-advection
+  log_prefix: gen_advection_fno

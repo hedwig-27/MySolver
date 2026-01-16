@@ -1,0 +1,187 @@
+2026-01-13 18:53:21,740 | INFO | {
+  "experiment_name": "unisolver_v1_inr",
+  "datasets": [
+    {
+      "name": "burgers_nu0.001",
+      "dim": 1,
+      "loader": "data.burgers1d_unisolver_v1.load_Burgers1D_Unisolver",
+      "path": "datasets/1D_Burgers_Sols_Nu0.001.hdf5",
+      "n_res": 128,
+      "timesteps": 41,
+      "n_train_traj": 4500,
+      "n_test_traj": 1000,
+      "include_grid": true,
+      "normalize": true,
+      "task": "inr",
+      "num_query": 8192,
+      "coord_norm": true,
+      "weight": 1.0
+    },
+    {
+      "name": "advection_beta0.4",
+      "dim": 1,
+      "loader": "data.advection1d_unisolver_v1.load_Advection1D_Unisolver",
+      "path": "datasets/1D_Advection_Sols_beta0.4.hdf5",
+      "n_res": 128,
+      "timesteps": 41,
+      "n_train_traj": 4500,
+      "n_test_traj": 1000,
+      "include_grid": true,
+      "normalize": true,
+      "task": "inr",
+      "num_query": 8192,
+      "coord_norm": true,
+      "weight": 1.0
+    },
+    {
+      "name": "ds1d",
+      "dim": 1,
+      "loader": "data.ds1d_unisolver_v1.load_DS1D_Unisolver",
+      "path": "datasets/1D_diff-sorp_NA_NA.h5",
+      "n_res": 128,
+      "timesteps": 21,
+      "n_train_traj": 4500,
+      "n_test_traj": 1000,
+      "include_grid": true,
+      "normalize": true,
+      "task": "inr",
+      "num_query": 8192,
+      "coord_norm": true,
+      "t_range": [
+        0.0,
+        500.0
+      ],
+      "weight": 1.0
+    }
+  ],
+  "model": {
+    "patch_size": 16,
+    "dim": 128,
+    "depth": 4,
+    "heads": 8,
+    "mlp_ratio": 4.0,
+    "dropout": 0.0,
+    "use_ref_pos": true,
+    "ref_points": 8,
+    "decode_mode": "inr",
+    "inr_depth": 8,
+    "inr_dim": 64,
+    "inr_coord_dim": 2,
+    "cond_dim": 128,
+    "eq_vocab": 16,
+    "bc_vocab": 16,
+    "domain_dim": 3,
+    "point_dim": 6,
+    "eq_embed_dim": 384,
+    "dom_frac": 0.5,
+    "decouple_cond": true,
+    "use_domain_mask": true
+  },
+  "conditioning": {
+    "registry_path": "cond/pde_conditions.yaml",
+    "eq_embed_path": "embeddings/eq_embed_minilm.npz"
+  },
+  "training": {
+    "seed": 0,
+    "batch_size": 32,
+    "lr": 5e-05,
+    "weight_decay": 1e-05,
+    "epochs": 100,
+    "num_workers": 0,
+    "strict_cond": true,
+    "rollout_eval": false,
+    "rollout_every": 10,
+    "rollout_steps": 20,
+    "rollout_trajs": 8,
+    "steps_per_epoch": 5000,
+    "eval_all_datasets": true,
+    "validate_cond": false
+  },
+  "logging": {
+    "output_dir": "results",
+    "logger_name": "train-unisolver-v1",
+    "log_prefix": "unisolver_v1_inr"
+  }
+}
+2026-01-13 18:53:21,743 | INFO | [CondRegistry] path=cond/pde_conditions.yaml
+2026-01-13 18:53:21,743 | INFO | [CondRegistry] eq_embed_path=embeddings/eq_embed_minilm.npz
+2026-01-13 18:57:08,469 | INFO | [Dataset 0] name=burgers_nu0.001 dim=1 C=1 weight=1.0
+2026-01-13 18:57:08,490 | INFO | [Dataset 0] train_batches=140 test_batches=32
+2026-01-13 18:57:08,490 | INFO | [Dataset 0] stats mean=-0.010773120447993279 std=0.6439566116197205
+2026-01-13 19:00:26,746 | INFO | [Dataset 1] name=advection_beta0.4 dim=1 C=1 weight=1.0
+2026-01-13 19:00:26,761 | INFO | [Dataset 1] train_batches=140 test_batches=32
+2026-01-13 19:00:26,762 | INFO | [Dataset 1] stats mean=-0.010724547319114208 std=0.7964783410890198
+2026-01-13 19:03:08,880 | INFO | [Dataset 2] name=ds1d dim=1 C=1 weight=1.0
+2026-01-13 19:03:08,880 | INFO | [Dataset 2] train_batches=140 test_batches=32
+2026-01-13 19:03:08,881 | INFO | [Dataset 2] stats mean=0.2613940039992963 std=0.2731935454902319
+2026-01-13 19:03:08,881 | INFO | [Channels] dim=1, C=1, include_grid=True, in=2, out=1
+2026-01-13 19:03:24,150 | INFO | [Mix] Multi-dataset mode (mix train). Will eval ALL datasets separately.
+2026-01-13 19:03:24,596 | INFO | [Sanity] x=(32, 128, 2) y=(32, 8192, 1) cond_keys=['eq_id', 'bc_type', 'domain', 'domain_mask', 'point', 'point_mask', 'eq_embed', 'query_coords'] meta={'dataset_id': 2, 'dataset_name': 'ds1d'}
+2026-01-13 19:03:24,610 | INFO | [Sanity] cond.eq_id[0]=2 bc_type[0]=1 domain_shape=(32, 3)
+2026-01-13 19:19:35,941 | INFO | [Epoch 001] train nRMSE=0.461512 | test burgers_nu0.001:0.478938 | advection_beta0.4:0.687577 | ds1d:0.013932 | time=971.3s
+2026-01-13 19:36:00,233 | INFO | [Epoch 002] train nRMSE=0.410365 | test burgers_nu0.001:0.478756 | advection_beta0.4:0.687415 | ds1d:0.019326 | time=984.3s
+2026-01-13 19:52:19,506 | INFO | [Epoch 003] train nRMSE=0.405159 | test burgers_nu0.001:0.477829 | advection_beta0.4:0.686951 | ds1d:0.014917 | time=979.3s
+2026-01-13 20:08:11,264 | INFO | [Epoch 004] train nRMSE=0.407042 | test burgers_nu0.001:0.478312 | advection_beta0.4:0.687220 | ds1d:0.008320 | time=951.8s
+2026-01-13 20:24:06,539 | INFO | [Epoch 005] train nRMSE=0.396978 | test burgers_nu0.001:0.476695 | advection_beta0.4:0.686855 | ds1d:0.004793 | time=955.3s
+2026-01-13 20:39:58,469 | INFO | [Epoch 006] train nRMSE=0.401715 | test burgers_nu0.001:0.470778 | advection_beta0.4:0.685618 | ds1d:0.028143 | time=951.9s
+2026-01-13 20:55:53,639 | INFO | [Epoch 007] train nRMSE=0.389561 | test burgers_nu0.001:0.451575 | advection_beta0.4:0.648610 | ds1d:0.006689 | time=955.2s
+2026-01-13 21:11:52,118 | INFO | [Epoch 008] train nRMSE=0.360393 | test burgers_nu0.001:0.436812 | advection_beta0.4:0.613466 | ds1d:0.027430 | time=958.5s
+2026-01-13 21:27:48,440 | INFO | [Epoch 009] train nRMSE=0.346511 | test burgers_nu0.001:0.419019 | advection_beta0.4:0.591393 | ds1d:0.015250 | time=956.3s
+2026-01-13 21:43:45,274 | INFO | [Epoch 010] train nRMSE=0.332818 | test burgers_nu0.001:0.409532 | advection_beta0.4:0.522853 | ds1d:0.004571 | time=956.8s
+2026-01-13 21:59:40,551 | INFO | [Epoch 011] train nRMSE=0.312692 | test burgers_nu0.001:0.397919 | advection_beta0.4:0.487995 | ds1d:0.002449 | time=955.3s
+2026-01-13 22:15:32,732 | INFO | [Epoch 012] train nRMSE=0.300974 | test burgers_nu0.001:0.382876 | advection_beta0.4:0.459927 | ds1d:0.004992 | time=952.2s
+2026-01-13 22:31:27,081 | INFO | [Epoch 013] train nRMSE=0.278436 | test burgers_nu0.001:0.383680 | advection_beta0.4:0.456721 | ds1d:0.002801 | time=954.3s
+2026-01-13 22:47:23,230 | INFO | [Epoch 014] train nRMSE=0.261358 | test burgers_nu0.001:0.360946 | advection_beta0.4:0.509376 | ds1d:0.003216 | time=956.1s
+2026-01-13 23:03:16,137 | INFO | [Epoch 015] train nRMSE=0.249093 | test burgers_nu0.001:0.356010 | advection_beta0.4:0.339636 | ds1d:0.003877 | time=952.9s
+2026-01-13 23:19:10,560 | INFO | [Epoch 016] train nRMSE=0.232024 | test burgers_nu0.001:0.341296 | advection_beta0.4:0.328182 | ds1d:0.003288 | time=954.4s
+2026-01-13 23:35:06,688 | INFO | [Epoch 017] train nRMSE=0.222064 | test burgers_nu0.001:0.342748 | advection_beta0.4:0.323541 | ds1d:0.005897 | time=956.1s
+2026-01-13 23:50:59,044 | INFO | [Epoch 018] train nRMSE=0.214832 | test burgers_nu0.001:0.324460 | advection_beta0.4:0.234603 | ds1d:0.011089 | time=952.4s
+2026-01-14 00:06:56,897 | INFO | [Epoch 019] train nRMSE=0.204683 | test burgers_nu0.001:0.317003 | advection_beta0.4:0.230055 | ds1d:0.002735 | time=957.9s
+2026-01-14 00:22:54,347 | INFO | [Epoch 020] train nRMSE=0.194693 | test burgers_nu0.001:0.322983 | advection_beta0.4:0.258882 | ds1d:0.006483 | time=957.4s
+2026-01-14 00:38:45,684 | INFO | [Epoch 021] train nRMSE=0.190833 | test burgers_nu0.001:0.300730 | advection_beta0.4:0.205127 | ds1d:0.003128 | time=951.3s
+2026-01-14 00:54:38,403 | INFO | [Epoch 022] train nRMSE=0.181235 | test burgers_nu0.001:0.296480 | advection_beta0.4:0.246471 | ds1d:0.002411 | time=952.7s
+2026-01-14 01:10:33,092 | INFO | [Epoch 023] train nRMSE=0.171289 | test burgers_nu0.001:0.291047 | advection_beta0.4:0.207011 | ds1d:0.004047 | time=954.7s
+2026-01-14 01:26:26,763 | INFO | [Epoch 024] train nRMSE=0.166864 | test burgers_nu0.001:0.278293 | advection_beta0.4:0.175435 | ds1d:0.009860 | time=953.7s
+2026-01-14 01:42:22,193 | INFO | [Epoch 025] train nRMSE=0.163482 | test burgers_nu0.001:0.268901 | advection_beta0.4:0.164365 | ds1d:0.003782 | time=955.4s
+2026-01-14 01:58:14,529 | INFO | [Epoch 026] train nRMSE=0.163523 | test burgers_nu0.001:0.270726 | advection_beta0.4:0.191018 | ds1d:0.020642 | time=952.3s
+2026-01-14 02:14:08,664 | INFO | [Epoch 027] train nRMSE=0.153641 | test burgers_nu0.001:0.271723 | advection_beta0.4:0.201391 | ds1d:0.005775 | time=954.1s
+2026-01-14 02:30:03,971 | INFO | [Epoch 028] train nRMSE=0.150819 | test burgers_nu0.001:0.264281 | advection_beta0.4:0.144906 | ds1d:0.002057 | time=955.3s
+2026-01-14 02:45:57,450 | INFO | [Epoch 029] train nRMSE=0.143511 | test burgers_nu0.001:0.251854 | advection_beta0.4:0.183740 | ds1d:0.006088 | time=953.5s
+2026-01-14 03:01:55,522 | INFO | [Epoch 030] train nRMSE=0.142754 | test burgers_nu0.001:0.243024 | advection_beta0.4:0.141799 | ds1d:0.002657 | time=958.1s
+2026-01-14 03:17:50,221 | INFO | [Epoch 031] train nRMSE=0.138379 | test burgers_nu0.001:0.290691 | advection_beta0.4:0.228350 | ds1d:0.012009 | time=954.7s
+2026-01-14 03:33:46,192 | INFO | [Epoch 032] train nRMSE=0.141672 | test burgers_nu0.001:0.256880 | advection_beta0.4:0.175312 | ds1d:0.009072 | time=956.0s
+2026-01-14 03:49:44,277 | INFO | [Epoch 033] train nRMSE=0.137054 | test burgers_nu0.001:0.236826 | advection_beta0.4:0.189002 | ds1d:0.007500 | time=958.1s
+2026-01-14 04:05:35,041 | INFO | [Epoch 034] train nRMSE=0.130373 | test burgers_nu0.001:0.233746 | advection_beta0.4:0.158918 | ds1d:0.003786 | time=950.8s
+2026-01-14 04:21:32,287 | INFO | [Epoch 035] train nRMSE=0.128519 | test burgers_nu0.001:0.224339 | advection_beta0.4:0.135981 | ds1d:0.007599 | time=957.2s
+2026-01-14 04:37:26,430 | INFO | [Epoch 036] train nRMSE=0.125202 | test burgers_nu0.001:0.224751 | advection_beta0.4:0.137643 | ds1d:0.002441 | time=954.1s
+2026-01-14 04:53:22,482 | INFO | [Epoch 037] train nRMSE=0.126599 | test burgers_nu0.001:0.229479 | advection_beta0.4:0.151186 | ds1d:0.001943 | time=956.1s
+2026-01-14 05:09:20,043 | INFO | [Epoch 038] train nRMSE=0.129139 | test burgers_nu0.001:0.212042 | advection_beta0.4:0.151037 | ds1d:0.003156 | time=957.6s
+2026-01-14 05:25:13,758 | INFO | [Epoch 039] train nRMSE=0.121397 | test burgers_nu0.001:0.206515 | advection_beta0.4:0.111477 | ds1d:0.004419 | time=953.7s
+2026-01-14 05:41:03,989 | INFO | [Epoch 040] train nRMSE=0.118575 | test burgers_nu0.001:0.234480 | advection_beta0.4:0.115792 | ds1d:0.003057 | time=950.2s
+2026-01-14 05:56:56,759 | INFO | [Epoch 041] train nRMSE=0.117532 | test burgers_nu0.001:0.206117 | advection_beta0.4:0.117764 | ds1d:0.013819 | time=952.8s
+2026-01-14 06:12:49,583 | INFO | [Epoch 042] train nRMSE=0.113694 | test burgers_nu0.001:0.207331 | advection_beta0.4:0.160627 | ds1d:0.001789 | time=952.8s
+2026-01-14 06:28:44,593 | INFO | [Epoch 043] train nRMSE=0.111947 | test burgers_nu0.001:0.199338 | advection_beta0.4:0.103304 | ds1d:0.011897 | time=955.0s
+2026-01-14 06:44:34,572 | INFO | [Epoch 044] train nRMSE=0.114499 | test burgers_nu0.001:0.190003 | advection_beta0.4:0.130695 | ds1d:0.002513 | time=950.0s
+2026-01-14 07:00:23,785 | INFO | [Epoch 045] train nRMSE=0.112228 | test burgers_nu0.001:0.191365 | advection_beta0.4:0.212456 | ds1d:0.015364 | time=949.2s
+2026-01-14 07:16:16,640 | INFO | [Epoch 046] train nRMSE=0.113746 | test burgers_nu0.001:0.218311 | advection_beta0.4:0.135143 | ds1d:0.002859 | time=952.9s
+2026-01-14 07:32:10,756 | INFO | [Epoch 047] train nRMSE=0.108889 | test burgers_nu0.001:0.198907 | advection_beta0.4:0.168324 | ds1d:0.001651 | time=954.1s
+2026-01-14 07:48:02,906 | INFO | [Epoch 048] train nRMSE=0.106967 | test burgers_nu0.001:0.194634 | advection_beta0.4:0.109467 | ds1d:0.001825 | time=952.1s
+2026-01-14 08:03:58,340 | INFO | [Epoch 049] train nRMSE=0.107819 | test burgers_nu0.001:0.202541 | advection_beta0.4:0.152890 | ds1d:0.002178 | time=955.4s
+2026-01-14 08:19:53,393 | INFO | [Epoch 050] train nRMSE=0.102674 | test burgers_nu0.001:0.191132 | advection_beta0.4:0.115320 | ds1d:0.001550 | time=955.1s
+2026-01-14 08:35:49,878 | INFO | [Epoch 051] train nRMSE=0.099765 | test burgers_nu0.001:0.192547 | advection_beta0.4:0.110889 | ds1d:0.002611 | time=956.5s
+2026-01-14 08:51:42,358 | INFO | [Epoch 052] train nRMSE=0.099448 | test burgers_nu0.001:0.199814 | advection_beta0.4:0.100977 | ds1d:0.002404 | time=952.5s
+2026-01-14 09:07:34,019 | INFO | [Epoch 053] train nRMSE=0.101921 | test burgers_nu0.001:0.185827 | advection_beta0.4:0.096099 | ds1d:0.002077 | time=951.7s
+2026-01-14 09:23:30,462 | INFO | [Epoch 054] train nRMSE=0.097067 | test burgers_nu0.001:0.172764 | advection_beta0.4:0.088335 | ds1d:0.004264 | time=956.4s
+2026-01-14 09:39:23,422 | INFO | [Epoch 055] train nRMSE=0.102180 | test burgers_nu0.001:0.175022 | advection_beta0.4:0.127627 | ds1d:0.001776 | time=953.0s
+2026-01-14 09:55:20,101 | INFO | [Epoch 056] train nRMSE=0.102223 | test burgers_nu0.001:0.196701 | advection_beta0.4:0.177568 | ds1d:0.004748 | time=956.7s
+2026-01-14 10:11:14,109 | INFO | [Epoch 057] train nRMSE=0.105469 | test burgers_nu0.001:0.166033 | advection_beta0.4:0.094094 | ds1d:0.001741 | time=954.0s
+2026-01-14 10:27:09,912 | INFO | [Epoch 058] train nRMSE=0.093688 | test burgers_nu0.001:0.170540 | advection_beta0.4:0.093406 | ds1d:0.001642 | time=955.8s
+2026-01-14 10:43:05,820 | INFO | [Epoch 059] train nRMSE=0.095405 | test burgers_nu0.001:0.288132 | advection_beta0.4:0.109368 | ds1d:0.001958 | time=955.9s
+2026-01-14 10:59:02,831 | INFO | [Epoch 060] train nRMSE=0.093116 | test burgers_nu0.001:0.188043 | advection_beta0.4:0.099060 | ds1d:0.014282 | time=957.0s
+2026-01-14 11:15:01,961 | INFO | [Epoch 061] train nRMSE=0.088164 | test burgers_nu0.001:0.184877 | advection_beta0.4:0.080098 | ds1d:0.010754 | time=959.1s
+2026-01-14 11:30:53,036 | INFO | [Epoch 062] train nRMSE=0.089504 | test burgers_nu0.001:0.152572 | advection_beta0.4:0.090579 | ds1d:0.001928 | time=951.1s
+2026-01-14 11:46:48,083 | INFO | [Epoch 063] train nRMSE=0.087022 | test burgers_nu0.001:0.157592 | advection_beta0.4:0.080468 | ds1d:0.001381 | time=955.0s
+2026-01-14 12:02:42,034 | INFO | [Epoch 064] train nRMSE=0.086603 | test burgers_nu0.001:0.162874 | advection_beta0.4:0.075826 | ds1d:0.001419 | time=954.0s
+2026-01-14 12:18:33,299 | INFO | [Epoch 065] train nRMSE=0.086276 | test burgers_nu0.001:0.165246 | advection_beta0.4:0.078942 | ds1d:0.001628 | time=951.3s
+2026-01-14 12:34:26,521 | INFO | [Epoch 066] train nRMSE=0.084921 | test burgers_nu0.001:0.202322 | advection_beta0.4:0.075867 | ds1d:0.001882 | time=953.2s
+2026-01-14 12:50:21,483 | INFO | [Epoch 067] train nRMSE=0.087339 | test burgers_nu0.001:0.162949 | advection_beta0.4:0.101569 | ds1d:0.002747 | time=955.0s

@@ -59,6 +59,7 @@ class Burgers1DUnisolver(Dataset):
         task: str = "one_step",
         num_query: int = 8192,
         coord_norm: bool = True,
+        coord_order: str = "xt",
         dataset_name: Optional[str] = None,
         cond_registry_path: Optional[str] = None,
         eq_embed_path: Optional[str] = None,
@@ -106,6 +107,7 @@ class Burgers1DUnisolver(Dataset):
         self.task = task
         self.num_query = int(num_query)
         self.coord_norm = bool(coord_norm)
+        self.coord_order = str(coord_order).lower()
 
         # normalization stats
         if normalize:
@@ -127,7 +129,7 @@ class Burgers1DUnisolver(Dataset):
         rule = get_rule_for_dataset(
             dataset_name=name,
             path=hdf5_path,
-            loader="data.burgers1d_unisolver_v1.load_Burgers1D_Unisolver",
+            loader="dataloader.unisolver.load_Burgers1D_Unisolver",
             registry_path=cond_registry_path or "cond/pde_conditions.yaml",
             eq_id_enum=EqID,
             bc_enum=BCType,
@@ -174,8 +176,14 @@ class Burgers1DUnisolver(Dataset):
                     xq = (xq - xq.min()) / (xq.max() - xq.min())
                 if tq.max() > tq.min():
                     tq = (tq - tq.min()) / (tq.max() - tq.min())
-            Tq, Xq = np.meshgrid(tq, xq, indexing="ij")
-            coords = np.stack([Tq, Xq], axis=-1).reshape(-1, 2).astype(np.float32)
+            if self.coord_order == "xt":
+                Xq, Tq = np.meshgrid(xq, tq)
+                coords = np.stack([Xq, Tq], axis=-1).reshape(-1, 2).astype(np.float32)
+            elif self.coord_order == "tx":
+                Tq, Xq = np.meshgrid(tq, xq, indexing="ij")
+                coords = np.stack([Tq, Xq], axis=-1).reshape(-1, 2).astype(np.float32)
+            else:
+                raise ValueError(f"coord_order must be 'xt' or 'tx', got {self.coord_order}")
             t_idx, x_idx = np.meshgrid(np.arange(1, self.T), np.arange(self.X), indexing="ij")
             tx_idx = np.stack([t_idx.reshape(-1), x_idx.reshape(-1)], axis=-1).astype(np.int64)
             self.tx_coords = coords
@@ -264,6 +272,7 @@ def load_Burgers1D_Unisolver(
     task: str = "one_step",
     num_query: int = 8192,
     coord_norm: bool = True,
+    coord_order: str = "xt",
     num_workers: int = 0,
     dataset_name: Optional[str] = None,
     cond_registry_path: Optional[str] = None,
@@ -297,6 +306,7 @@ def load_Burgers1D_Unisolver(
         task=task,
         num_query=num_query,
         coord_norm=coord_norm,
+        coord_order=coord_order,
         stats=None,
         dataset_name=dataset_name,
         cond_registry_path=cond_registry_path,
@@ -321,6 +331,7 @@ def load_Burgers1D_Unisolver(
         task=task,
         num_query=num_query,
         coord_norm=coord_norm,
+        coord_order=coord_order,
         stats=train_ds.stats,
         dataset_name=dataset_name,
         cond_registry_path=cond_registry_path,

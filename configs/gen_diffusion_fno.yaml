@@ -1,0 +1,29 @@
+experiment_name: gen_diffusion_fno
+dataset:
+  name: gen_diffusion
+  dim: 1
+  loader: dataloader.fno.load_GeneratedDiffusion1D
+  path: datasets/generated/gen_diffusion1d_v1.hdf5
+  n_res: 128
+  timesteps: 41
+  n_train_traj: 800
+  n_test_traj: 200
+  include_grid: true
+  normalize: true
+model:
+  modes: 12
+  width: 64
+  n_layers: 4
+training:
+  seed: 0
+  batch_size: 32
+  lr: 0.00005
+  weight_decay: 0.00001
+  epochs: 50
+  num_workers: 0
+  save_best: true
+  save_last: true
+logging:
+  output_dir: results
+  logger_name: train-gen-diffusion
+  log_prefix: gen_diffusion_fno

@@ -19,7 +19,31 @@ from utils.read_configs import load_config, resolve_loader
 
 from cond import ensure_cond_defaults, move_cond_to_device, validate_cond_dict
 
-from data.mix_loader_v1 import MixLoader, DatasetStream
+from dataloader.mix_loader_v1 import MixLoader, DatasetStream
+
+
+def save_checkpoint(path, model, optimizer, epoch, best, config):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "epoch": epoch,
+            "best": best,
+            "config": config,
+        },
+        path,
+    )
+
+
+def load_checkpoint(path, model, optimizer, device):
+    ckpt = torch.load(path, map_location=device)
+    model.load_state_dict(ckpt.get("model", {}))
+    if optimizer is not None and "optimizer" in ckpt:
+        optimizer.load_state_dict(ckpt["optimizer"])
+    start_epoch = int(ckpt.get("epoch", 0)) + 1
+    best = float(ckpt.get("best", float("inf")))
+    return start_epoch, best
 
 
 def stats_to_tensor(stats: Dict[str, Any], device, dtype, dim: int):
@@ -175,6 +199,7 @@ def build_streams_and_stats(
                 "task",
                 "num_query",
                 "coord_norm",
+                "coord_order",
                 "t_range",
             )
         }
@@ -406,9 +431,10 @@ def main():
 
     # logger
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_dir = Path(logging_cfg.get("output_dir", "results"))
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"{logging_cfg['log_prefix']}_{ts}.log"
+    base_dir = Path(logging_cfg.get("output_dir", "results"))
+    run_dir = base_dir / f"{logging_cfg['log_prefix']}_{ts}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    log_path = run_dir / f"{logging_cfg['log_prefix']}_{ts}.log"
     logger = setup_logger(log_path, logging_cfg.get("logger_name", "train-unisolver-v1"))
     logger.info(json.dumps(config, indent=2))
 
@@ -439,6 +465,7 @@ def main():
     inr_depth = int(model_cfg.get("inr_depth", 8))
     inr_dim = model_cfg.get("inr_dim", None)
     inr_coord_dim = int(model_cfg.get("inr_coord_dim", 2))
+    inr_code_mode = str(model_cfg.get("inr_code_mode", "weighted"))
     validate_cond = bool(training_cfg.get("validate_cond", False))
     strict_cond = bool(training_cfg.get("strict_cond", True))
 
@@ -466,6 +493,7 @@ def main():
         inr_depth=inr_depth,
         inr_dim=inr_dim,
         inr_coord_dim=inr_coord_dim,
+        inr_code_mode=inr_code_mode,
         validate_cond=False,  # we validate in the trainer; keep model fast
     ).to(device)
 
@@ -474,6 +502,23 @@ def main():
         lr=float(training_cfg["lr"]),
         weight_decay=float(training_cfg.get("weight_decay", 0.0)),
     )
+
+    # checkpoint settings
+    ckpt_dir = run_dir
+    ckpt_prefix = training_cfg.get("ckpt_prefix", logging_cfg.get("log_prefix", "unisolver"))
+    save_best = bool(training_cfg.get("save_best", True))
+    save_last = bool(training_cfg.get("save_last", True))
+    save_every = int(training_cfg.get("save_every", 0))
+    resume_path = training_cfg.get("resume_path")
+    best = float("inf")
+    start_epoch = 1
+    if resume_path:
+        resume_path = Path(resume_path)
+        if resume_path.exists():
+            start_epoch, best = load_checkpoint(resume_path, model, optimizer, device)
+            logger.info(f"[Resume] loaded {resume_path} start_epoch={start_epoch} best={best:.6f}")
+        else:
+            logger.warning(f"[Resume] resume_path not found: {resume_path}")
 
     # Defaults used only if a legacy dataset forgets to provide cond keys.
     # Prefer to set these per dataset in config, but this is a reasonable global fallback.
@@ -524,7 +569,7 @@ def main():
     rollout_every = int(training_cfg.get("rollout_every", 0))
     rollout_steps = int(training_cfg.get("rollout_steps", 20))
     rollout_trajs = int(training_cfg.get("rollout_trajs", 4))
-    for ep in range(1, epochs + 1):
+    for ep in range(start_epoch, epochs + 1):
         t0 = time.time()
         train_loss = run_epoch(
             model,
@@ -544,6 +589,7 @@ def main():
             strict_cond=strict_cond,
         )
 
+        test_metric = None
         if len(train_streams) == 1:
             test_loss = run_epoch(
                 model,
@@ -565,6 +611,7 @@ def main():
             logger.info(
                 f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test nRMSE={test_loss:.6f} | time={time.time()-t0:.1f}s"
             )
+            test_metric = test_loss
             if rollout_eval and rollout_every > 0 and ep % rollout_every == 0:
                 r = rollout_eval_dataset(
                     model,
@@ -597,6 +644,7 @@ def main():
                 logger.info(
                     f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test(ds0) nRMSE={test_loss:.6f} | time={time.time()-t0:.1f}s"
                 )
+                test_metric = test_loss
                 if rollout_eval and rollout_every > 0 and ep % rollout_every == 0:
                     r = rollout_eval_dataset(
                         model,
@@ -633,6 +681,8 @@ def main():
                 logger.info(
                     f"[Epoch {ep:03d}] train nRMSE={train_loss:.6f} | test {msg} | time={time.time()-t0:.1f}s"
                 )
+                if losses:
+                    test_metric = sum(v for _, v in losses) / len(losses)
                 if rollout_eval and rollout_every > 0 and ep % rollout_every == 0:
                     r_list = []
                     for s in test_streams:
@@ -648,6 +698,15 @@ def main():
                     if r_list:
                         rmsg = " | ".join([f"{n}:{v:.6f}" for n, v in r_list])
                         logger.info(f"[Epoch {ep:03d}] rollout {rmsg} steps={rollout_steps}")
+
+        if test_metric is not None:
+            if save_best and test_metric < best:
+                best = test_metric
+                save_checkpoint(ckpt_dir / f"{ckpt_prefix}_best.pt", model, optimizer, ep, best, config)
+            if save_last:
+                save_checkpoint(ckpt_dir / f"{ckpt_prefix}_last.pt", model, optimizer, ep, best, config)
+            if save_every > 0 and ep % save_every == 0:
+                save_checkpoint(ckpt_dir / f"{ckpt_prefix}_epoch{ep:03d}.pt", model, optimizer, ep, best, config)
 
 
 if __name__ == "__main__":

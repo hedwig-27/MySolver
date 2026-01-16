@@ -3,8 +3,8 @@ experiment_name: sw2d_fno
 dataset:
   name: sw
   dim: 2
-  loader: data.sw2d.load_SW2D
-  path: datasets/2D_rdb_NA_NA.h5
+  loader: dataloader.fno.load_SW2D
+  path: datasets/UPS/2D_rdb_NA_NA.h5
   n_res: 128
   timesteps: 101
   n_train_traj: 405

@@ -2,8 +2,8 @@ experiment_name: advection1d_fno
 dataset:
   name: advection
   dim: 1
-  loader: data.advection1d.load_Advection1D
-  path: datasets/1D_Advection_Sols_beta0.4.hdf5
+  loader: dataloader.fno.load_Advection1D
+  path: datasets/UPS/1D_Advection_Sols_beta0.4.hdf5
   n_res: 128
   timesteps: 41
   n_train_traj: 4500

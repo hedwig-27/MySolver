@@ -5,13 +5,13 @@ experiment_name: unisolver_v1
 datasets:
   - name: burgers_nu0.001
     dim: 1
-    loader: data.burgers1d_unisolver_v1.load_Burgers1D_Unisolver
-    path: datasets/1D_Burgers_Sols_Nu0.001.hdf5
+    loader: dataloader.unisolver.load_Burgers1D_Unisolver
+    path: datasets/UPS/1D_Burgers_Sols_Nu0.001.hdf5
     n_res: 128
     timesteps: 41
     n_train_traj: 4500
     n_test_traj: 1000
-    include_grid: true
+    include_grid: false
     normalize: true
     task: one_step
     num_query: 8192
@@ -20,13 +20,13 @@ datasets:
 
   - name: advection_beta0.4
     dim: 1
-    loader: data.advection1d_unisolver_v1.load_Advection1D_Unisolver
-    path: datasets/1D_Advection_Sols_beta0.4.hdf5
+    loader: dataloader.unisolver.load_Advection1D_Unisolver
+    path: datasets/UPS/1D_Advection_Sols_beta0.4.hdf5
     n_res: 128
     timesteps: 41
     n_train_traj: 4500
     n_test_traj: 1000
-    include_grid: true
+    include_grid: false
     normalize: true
     task: one_step
     num_query: 8192
@@ -35,13 +35,13 @@ datasets:
 
   - name: ds1d
     dim: 1
-    loader: data.ds1d_unisolver_v1.load_DS1D_Unisolver
-    path: datasets/1D_diff-sorp_NA_NA.h5
+    loader: dataloader.unisolver.load_DS1D_Unisolver
+    path: datasets/UPS/1D_diff-sorp_NA_NA.h5
     n_res: 128
     timesteps: 21
     n_train_traj: 4500
     n_test_traj: 1000
-    include_grid: true
+    include_grid: false
     normalize: true
     task: one_step
     num_query: 8192
@@ -68,7 +68,7 @@ model:
   eq_vocab: 16
   bc_vocab: 16
   domain_dim: 3
-  point_dim: 6
+  point_dim: 3
   eq_embed_dim: 384
   dom_frac: 0.5
   decouple_cond: true

@@ -43,6 +43,30 @@ def stats_to_tensor(stats, device, dtype, dim):
     return m, s
 
 
+def save_checkpoint(path, model, optimizer, epoch, best, config):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "epoch": epoch,
+            "best": best,
+            "config": config,
+        },
+        path,
+    )
+
+
+def load_checkpoint(path, model, optimizer, device):
+    ckpt = torch.load(path, map_location=device)
+    model.load_state_dict(ckpt.get("model", {}))
+    if optimizer is not None and "optimizer" in ckpt:
+        optimizer.load_state_dict(ckpt["optimizer"])
+    start_epoch = int(ckpt.get("epoch", 0)) + 1
+    best = float(ckpt.get("best", float("inf")))
+    return start_epoch, best
+
+
 def run_epoch(model, loader, dim, optimizer=None, device="cpu", epoch=0, stats=None):
     is_train = optimizer is not None
     model.train() if is_train else model.eval()
@@ -101,9 +125,10 @@ def main():
 
     # logger
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_dir = Path(logging_cfg.get("output_dir", "results"))
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"{logging_cfg['log_prefix']}_{ts}.log"
+    base_dir = Path(logging_cfg.get("output_dir", "results"))
+    run_dir = base_dir / f"{logging_cfg['log_prefix']}_{ts}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    log_path = run_dir / f"{logging_cfg['log_prefix']}_{ts}.log"
     logger = setup_logger(log_path, logging_cfg.get("logger_name", "train-fno"))
 
     logger.info(json.dumps(config, indent=2))
@@ -174,6 +199,23 @@ def main():
         lr=training_cfg["lr"],
         weight_decay=training_cfg.get("weight_decay", 0.0),
     )
+
+    # checkpoint settings
+    ckpt_dir = run_dir
+    ckpt_prefix = training_cfg.get("ckpt_prefix", logging_cfg.get("log_prefix", "fno"))
+    save_best = bool(training_cfg.get("save_best", True))
+    save_last = bool(training_cfg.get("save_last", True))
+    save_every = int(training_cfg.get("save_every", 0))
+    resume_path = training_cfg.get("resume_path")
+    best = float("inf")
+    start_epoch = 1
+    if resume_path:
+        resume_path = Path(resume_path)
+        if resume_path.exists():
+            start_epoch, best = load_checkpoint(resume_path, model, optimizer, device)
+            logger.info(f"[Resume] loaded {resume_path} start_epoch={start_epoch} best={best:.6f}")
+        else:
+            logger.warning(f"[Resume] resume_path not found: {resume_path}")
     
     # sanity check: one batch shape
     x0, y0 = next(iter(train_loader))
@@ -183,7 +225,7 @@ def main():
 
 
     # training loop
-    for ep in range(1, training_cfg["epochs"] + 1):
+    for ep in range(start_epoch, training_cfg["epochs"] + 1):
         t0 = time.time()
         train_loss = run_epoch(
             model, train_loader, dim, optimizer, device, ep, stats
@@ -197,6 +239,14 @@ def main():
             f"test nRMSE={test_loss:.6f}, "
             f"time={time.time()-t0:.1f}s"
         )
+
+        if save_best and test_loss < best:
+            best = test_loss
+            save_checkpoint(ckpt_dir / f"{ckpt_prefix}_best.pt", model, optimizer, ep, best, config)
+        if save_last:
+            save_checkpoint(ckpt_dir / f"{ckpt_prefix}_last.pt", model, optimizer, ep, best, config)
+        if save_every > 0 and ep % save_every == 0:
+            save_checkpoint(ckpt_dir / f"{ckpt_prefix}_epoch{ep:03d}.pt", model, optimizer, ep, best, config)
 
 
 if __name__ == "__main__":
